@@ -29,6 +29,7 @@ export default async function MemberProfilePage({
       <MemberProfileClient
         memberId={Number.isInteger(parsedId) ? parsedId : 0}
         adminName={session.name}
+        adminRole={session.role}
       />
     </Suspense>
   );

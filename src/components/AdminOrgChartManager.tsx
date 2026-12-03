@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Camera, History, Plus, Search } from "lucide-react";
+import { Camera, History, Network, Plus, Search, Table2 } from "lucide-react";
 import { AdminModal } from "@/components/AdminModal";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { MemberAvatar } from "@/components/ui/MemberAvatar";
@@ -109,6 +109,7 @@ export function AdminOrgChartManager({
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [viewMode, setViewMode] = useState<"chart" | "list">("chart");
 
   const loadChart = useCallback(async () => {
     const activeScope = fixedChapterId ? "chapter" : scope;
@@ -322,10 +323,153 @@ export function AdminOrgChartManager({
     assignmentStatus: p.activeAssignment?.status ?? null,
   }));
 
+  const openAddPositionModal = () => {
+    setEditingPos(null);
+    setError("");
+    setPosForm({
+      title: "",
+      parentPositionId: positions[0] ? String(positions[0].id) : "",
+      displayOrder: String(positions.length + 1),
+      isActive: true,
+    });
+    setPosModalOpen(true);
+  };
+
   return (
-    <div className="space-y-6">
-      {/* Top Controls */}
-      <div className="flex flex-col justify-between gap-4 rounded-2xl border border-[#172E23]/12 bg-white p-5 sm:flex-row sm:items-center">
+    <div className="space-y-3.5 lg:space-y-6">
+      {/* Mobile Compact Controls */}
+      <div className="rounded-2xl border border-[#172E23]/12 bg-white p-3.5 lg:hidden">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="min-w-0 truncate text-base font-semibold text-[#172E23]">
+            {chart?.title || "Organizational Chart"}
+          </h2>
+          {chart && (
+            <span
+              className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase ${
+                chart.status === "published"
+                  ? "bg-[#DCEB97] text-[#172E23]"
+                  : chart.status === "provisional"
+                    ? "bg-amber-100 text-amber-900"
+                    : "bg-[#F5F4EE] text-[#828D6C]"
+              }`}
+            >
+              {chart.status}
+            </span>
+          )}
+        </div>
+
+        {(!fixedChapterId || chart) && (
+          <div className="mt-2.5 grid grid-cols-2 gap-2">
+            {!fixedChapterId && (
+              <CustomSelect
+                aria-label="Chart Scope"
+                size="sm"
+                value={scope}
+                onValueChange={(val) => setScope(val as "federation" | "chapter")}
+                options={[
+                  { value: "federation", label: "Federation" },
+                  { value: "chapter", label: "Chapters" },
+                ]}
+                className="w-full min-w-0"
+              />
+            )}
+
+            {chart && (
+              <CustomSelect
+                aria-label="Chart Status"
+                size="sm"
+                value={chart.status}
+                onValueChange={(val) =>
+                  handleStatusChange(val as "draft" | "provisional" | "published")
+                }
+                options={[
+                  { value: "draft", label: "Draft" },
+                  { value: "provisional", label: "Provisional" },
+                  { value: "published", label: "Published" },
+                ]}
+                className={fixedChapterId ? "col-span-2 w-full min-w-0" : "w-full min-w-0"}
+              />
+            )}
+
+            {!fixedChapterId && scope === "chapter" && chapters.length > 0 && (
+              <CustomSelect
+                aria-label="Select Chapter"
+                size="sm"
+                searchable
+                value={selectedChapterId}
+                onValueChange={setSelectedChapterId}
+                options={chapters.map((c) => ({
+                  value: String(c.id),
+                  label: c.slug.startsWith("demo-") ? `${c.name} (Demo)` : c.name,
+                }))}
+                className="col-span-2 w-full min-w-0"
+              />
+            )}
+          </div>
+        )}
+
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setHistoryModalOpen(true)}
+              className="inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-full border border-[#172E23]/20 bg-white px-3 text-xs font-medium text-[#172E23] transition-colors hover:bg-[#F5F4EE]"
+            >
+              <History className="h-3.5 w-3.5" aria-hidden="true" />
+              History
+            </button>
+
+            {chart && (
+              <button
+                type="button"
+                onClick={openAddPositionModal}
+                className="inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-full bg-[#172E23] px-3 text-xs font-medium text-[#DCEB97] transition-colors hover:bg-[#172E23]/90"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Add Position
+              </button>
+            )}
+          </div>
+
+          <div
+            role="group"
+            aria-label="Organizational chart view mode"
+            className="inline-flex h-9 shrink-0 items-center rounded-full border border-[#172E23]/15 bg-[#F5F4EE]/70 p-0.5"
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode("chart")}
+              aria-label="Visual Chart"
+              aria-pressed={viewMode === "chart"}
+              className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition-colors ${
+                viewMode === "chart"
+                  ? "bg-[#172E23] text-white"
+                  : "text-[#172E23]/75 hover:bg-white/70"
+              }`}
+            >
+              <Network className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Chart</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("list")}
+              aria-label="Table View"
+              aria-pressed={viewMode === "list"}
+              className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition-colors ${
+                viewMode === "list"
+                  ? "bg-[#172E23] text-white"
+                  : "text-[#172E23]/75 hover:bg-white/70"
+              }`}
+            >
+              <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Table</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Desktop Top Controls */}
+      <div className="hidden flex-col justify-between gap-4 rounded-2xl border border-[#172E23]/12 bg-white p-5 sm:flex-row sm:items-center lg:flex">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-lg font-semibold text-[#172E23]">
@@ -407,17 +551,7 @@ export function AdminOrgChartManager({
           {chart && (
             <button
               type="button"
-              onClick={() => {
-                setEditingPos(null);
-                setError("");
-                setPosForm({
-                  title: "",
-                  parentPositionId: positions[0] ? String(positions[0].id) : "",
-                  displayOrder: String(positions.length + 1),
-                  isActive: true,
-                });
-                setPosModalOpen(true);
-              }}
+              onClick={openAddPositionModal}
               className={UI.btnPrimary}
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
@@ -453,6 +587,8 @@ export function AdminOrgChartManager({
         <OrgChartViewer
           nodes={viewerNodes}
           editable
+          viewMode={viewMode}
+          onViewModeChange={setViewMode}
           onEditPosition={(node) => {
             const full = positions.find((p) => p.id === node.id) ?? null;
             if (!full) return;

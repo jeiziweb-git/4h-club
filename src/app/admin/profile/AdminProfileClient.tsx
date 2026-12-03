@@ -280,7 +280,7 @@ export function AdminProfileClient() {
         <p className="text-xs font-semibold tracking-wider text-[#828D6C] uppercase">
           Administrator Account
         </p>
-        <h1 className="mt-1 text-2xl font-semibold text-[#172E23] sm:text-3xl">
+        <h1 className="mt-1 hidden text-2xl font-semibold text-[#172E23] sm:text-3xl lg:block">
           My Profile Settings
         </h1>
         <p className="mt-1 text-sm text-[#202520]/70">

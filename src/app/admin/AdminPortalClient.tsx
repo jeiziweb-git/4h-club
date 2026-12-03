@@ -5,8 +5,10 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Globe,
   Pencil,
   Plus,
+  Printer,
   Search,
   Trash2,
   X,
@@ -14,8 +16,29 @@ import {
 import { AdminModal } from "@/components/AdminModal";
 import { AdminOrgChartManager } from "@/components/AdminOrgChartManager";
 import { AdminOverviewDashboard, type OverviewData } from "@/components/AdminOverviewDashboard";
+import {
+  BulkIdPrintDialog,
+  type PrintableMemberItem,
+} from "@/components/admin/BulkIdPrintDialog";
+import { BulkPublicDirectoryDialog } from "@/components/admin/BulkPublicDirectoryDialog";
+import { isEligibleForPublicDirectory } from "@/lib/public-directory-eligibility";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { MemberAvatar } from "@/components/ui/MemberAvatar";
+import {
+  MobileRecordRow,
+  MobileSingleRowToolbar,
+  type MobileRowActionItem,
+} from "@/components/admin/MobileManagementPrimitives";
+import { PsgcAddressSelector } from "@/components/ui/PsgcAddressSelector";
+import { toast } from "@/components/ui/toast";
+import type { IdTemplateConfig } from "@/lib/id-template";
+import { canDownloadPrintableIds } from "@/lib/roles";
+import {
+  formatAreaHectares,
+  formatAreaSqMeters,
+  loadFarmBoundaryLocalDraft,
+  type FarmBoundaryLocalDraft,
+} from "@/lib/farm-boundary";
 
 const DynamicFarmLocationPicker = dynamic(
   () =>
@@ -31,8 +54,17 @@ const DynamicFarmLocationPicker = dynamic(
     ),
   }
 );
+
+const DynamicFarmBoundaryEditorModal = dynamic(
+  () =>
+    import("@/components/maps/FarmBoundaryEditorModal").then(
+      (mod) => mod.FarmBoundaryEditorModal
+    ),
+  { ssr: false }
+);
 import {
   INTEREST_AREAS,
+  SEX_ASSIGNED_AT_BIRTH_OPTIONS,
   normalizeAndValidateResourceUrl,
   RESOURCE_CATEGORIES,
 } from "@/lib/validation";
@@ -106,6 +138,13 @@ interface MemberRow {
   duplicateOfMemberId: number | null;
   pendingFlag: DuplicateFlagSummary | null;
   flags: DuplicateFlagSummary[];
+  publicDirectorySlug?: string | null;
+  publicDirectoryConsent?: boolean;
+  publicDirectoryConsentAt?: string | null;
+  publicDirectoryConsentSource?: string | null;
+  publicDirectoryConsentBasis?: string | null;
+  publicDirectoryWithdrawnAt?: string | null;
+  publicDirectorySuppressed?: boolean;
   createdAt: string;
 }
 
@@ -311,6 +350,65 @@ export function AdminPortalClient({
   const [memberFilter, setMemberFilter] = useState("all");
   const [memberPage, setMemberPage] = useState(1);
   const [memberTotal, setMemberTotal] = useState(0);
+  const [selectedMemberIds, setSelectedMemberIds] = useState<number[]>([]);
+  const [bulkPrintOpen, setBulkPrintOpen] = useState(false);
+  const [bulkPrintLoading, setBulkPrintLoading] = useState(false);
+  const [bulkPrintError, setBulkPrintError] = useState("");
+  const [bulkPrintItems, setBulkPrintItems] = useState<PrintableMemberItem[]>([]);
+  const [bulkPrintTemplate, setBulkPrintTemplate] = useState<IdTemplateConfig | null>(null);
+  const [bulkPrintTemplateName, setBulkPrintTemplateName] = useState("Default 4-H ID Layout");
+  const [mobileExportOpen, setMobileExportOpen] = useState(false);
+  const [bulkDirectoryOpen, setBulkDirectoryOpen] = useState(false);
+
+  const handleBulkExport = useCallback(
+    async (mode: "selected" | "all_matching") => {
+      setBulkPrintOpen(true);
+      setBulkPrintLoading(true);
+      setBulkPrintError("");
+      try {
+        const res = await fetch("/api/admin/members/printable-ids", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            mode === "selected"
+              ? { mode: "selected", memberIds: selectedMemberIds }
+              : { mode: "all_matching", query: memberQuery }
+          ),
+        });
+        const rawText = await res.text();
+        let data: {
+          error?: string;
+          items?: PrintableMemberItem[];
+          templateConfig?: IdTemplateConfig;
+          activeTemplateName?: string;
+        } = {};
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          // Non-JSON response
+        }
+        if (!res.ok) {
+          const msg = data.error || `Request failed (HTTP ${res.status}).`;
+          setBulkPrintError(msg);
+          setBulkPrintItems([]);
+          toast.error(msg);
+          return;
+        }
+        setBulkPrintItems(data.items || []);
+        setBulkPrintTemplate(data.templateConfig || null);
+        setBulkPrintTemplateName(
+          data.activeTemplateName || "Default 4-H ID Layout"
+        );
+      } catch {
+        const msg = "Network error while preparing printable IDs.";
+        setBulkPrintError(msg);
+        toast.error(msg);
+      } finally {
+        setBulkPrintLoading(false);
+      }
+    },
+    [memberQuery, selectedMemberIds]
+  );
 
   const [events, setEvents] = useState<EventRow[]>([]);
   const [articles, setArticles] = useState<ArticleRow[]>([]);
@@ -349,6 +447,8 @@ export function AdminPortalClient({
   const [farmSaving, setFarmSaving] = useState(false);
   const [farmError, setFarmError] = useState("");
   const [newFarm, setNewFarm] = useState(EMPTY_FARM);
+  const [boundaryEditorOpen, setBoundaryEditorOpen] = useState(false);
+  const [boundaryDraft, setBoundaryDraft] = useState<FarmBoundaryLocalDraft | null>(null);
   const [farmMemberCandidates, setFarmMemberCandidates] = useState<
     Array<{
       id: number;
@@ -420,16 +520,27 @@ export function AdminPortalClient({
   const [memberActionLoading, setMemberActionLoading] = useState(false);
   const [memberActionError, setMemberActionError] = useState("");
   const [newMember, setNewMember] = useState({
-    fullName: "",
+    firstName: "",
+    middleName: "",
+    lastName: "",
     email: "",
     contactNumber: "",
     birthDate: "",
+    sexAssignedAtBirth: "",
     interestArea: INTEREST_AREAS[0] as string,
-    province: "",
-    municipality: "",
+    province: "Oriental Mindoro",
+    municipality: "City of Calapan",
     barangay: "",
+    provinceCode: "",
+    cityCode: "",
+    barangayCode: "",
+    addressDetails: "",
+    manualAddressFallback: false,
     chapterId: "",
     chapterAffiliationText: "",
+    emergencyContactName: "",
+    emergencyContactNumber: "",
+    emergencyContactAddress: "",
     approvalStatus: "pending" as "pending" | "approved" | "declined",
     adminNotes: "",
   });
@@ -566,9 +677,70 @@ export function AdminPortalClient({
         )}
 
         {tab === "members" && (
-          <div className="space-y-6">
-            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-              <h1 className="text-2xl font-semibold text-[#172E23]">
+          <div className="space-y-4 md:space-y-6">
+            <MobileSingleRowToolbar
+              searchValue={memberQuery}
+              onSearchChange={(val) => {
+                setMemberQuery(val);
+                setMemberPage(1);
+              }}
+              searchPlaceholder="Search name or 4H-ID..."
+              searchAriaLabel="Search members"
+              filterTitle="Filter Members"
+              hasActiveFilters={memberFilter !== "all" || Boolean(archiveReasonFilter)}
+              filterContent={
+                <>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-[#172E23]">
+                      Application Status
+                    </label>
+                    <CustomSelect
+                      aria-label="Filter members"
+                      value={memberFilter}
+                      onValueChange={(val) => {
+                        setMemberFilter(val);
+                        setMemberPage(1);
+                      }}
+                      options={[
+                        { value: "all", label: "All Applications" },
+                        { value: "pending", label: "Pending Approval" },
+                        { value: "flagged", label: "Flagged" },
+                        { value: "approved", label: "Approved" },
+                        { value: "declined", label: "Rejected" },
+                        { value: "revoked", label: "Revoked" },
+                        { value: "archived", label: "Archived" },
+                      ]}
+                      className="w-full"
+                    />
+                  </div>
+                  {memberFilter === "archived" && (
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-[#172E23]">
+                        Archive Reason
+                      </label>
+                      <input
+                        type="search"
+                        value={archiveReasonFilter}
+                        onChange={(e) => {
+                          setArchiveReasonFilter(e.target.value);
+                          setMemberPage(1);
+                        }}
+                        placeholder="Filter archive reason..."
+                        className={UI.input}
+                      />
+                    </div>
+                  )}
+                </>
+              }
+              onCreateClick={() => {
+                setCreateMemberError("");
+                setCreateMemberOpen(true);
+              }}
+              createLabel="Create Member"
+            />
+
+            <div className="hidden flex-col justify-between gap-3 md:flex sm:flex-row sm:items-center">
+              <h1 className="hidden text-2xl font-semibold text-[#172E23] lg:block">
                 Membership &amp; Digital ID Records ({memberTotal})
               </h1>
               <div className="flex flex-wrap items-center gap-2.5">
@@ -629,10 +801,485 @@ export function AdminPortalClient({
               </div>
             </div>
 
-            <div className="overflow-x-auto rounded-2xl border border-[#172E23]/12 bg-white">
+            {admin && canDownloadPrintableIds(admin.role) && (
+              <>
+                {/* Mobile Compact Bulk Summary + Export Menu */}
+                <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#172E23]/12 bg-white px-3.5 py-2.5 md:hidden">
+                  <div className="flex items-center gap-2 text-xs text-[#172E23]">
+                    <span className="font-semibold">
+                      {selectedMemberIds.length} selected
+                    </span>
+                    {selectedMemberIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedMemberIds([])}
+                        className="text-[#828D6C] underline"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMobileExportOpen(true)}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#172E23] px-3.5 text-xs font-semibold text-[#DCEB97]"
+                  >
+                    <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{admin.role === "super_admin" ? "Bulk Actions" : "Export IDs"}</span>
+                  </button>
+                </div>
+
+                {mobileExportOpen && (
+                  <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Bulk Member Actions"
+                    className="fixed inset-0 z-50 flex items-end justify-center bg-[#172E23]/50 backdrop-blur-[1px] md:hidden"
+                    onClick={(e) => {
+                      if (e.target === e.currentTarget) setMobileExportOpen(false);
+                    }}
+                  >
+                    <div className="w-full rounded-t-3xl border-t border-[#172E23]/15 bg-[#F5F4EE] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl">
+                      <div className="flex items-center justify-between gap-3 border-b border-[#172E23]/12 pb-3">
+                        <div>
+                          <h2 className="text-sm font-semibold text-[#172E23]">
+                            {admin.role === "super_admin"
+                              ? "Bulk Member Actions"
+                              : "Export Printable IDs"}
+                          </h2>
+                          <p className="text-[11px] text-[#738269]">
+                            {selectedMemberIds.length} member
+                            {selectedMemberIds.length === 1 ? "" : "s"} selected
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setMobileExportOpen(false)}
+                          aria-label="Close bulk actions menu"
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-full text-[#172E23]"
+                        >
+                          <X className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                      <div className="mt-4 space-y-2">
+                        {admin.role === "super_admin" && (
+                          <button
+                            type="button"
+                            disabled={selectedMemberIds.length === 0}
+                            onClick={() => {
+                              setMobileExportOpen(false);
+                              setBulkDirectoryOpen(true);
+                            }}
+                            className={`w-full justify-center ${UI.btnSecondary}`}
+                          >
+                            <Globe className="h-4 w-4" aria-hidden="true" />
+                            Manage Public Directory ({selectedMemberIds.length})
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={selectedMemberIds.length === 0}
+                          onClick={() => {
+                            setMobileExportOpen(false);
+                            void handleBulkExport("selected");
+                          }}
+                          className={`w-full justify-center ${UI.btnSecondary}`}
+                        >
+                          <Printer className="h-4 w-4" aria-hidden="true" />
+                          Download Selected IDs ({selectedMemberIds.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileExportOpen(false);
+                            void handleBulkExport("all_matching");
+                          }}
+                          className={`w-full justify-center ${UI.btnPrimary}`}
+                        >
+                          <Printer className="h-4 w-4" aria-hidden="true" />
+                          Download All Matching Approved IDs
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Desktop Bulk Print Bar */}
+                <div className="hidden flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#172E23]/12 bg-white px-4 py-3 md:flex">
+                <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#172E23]">
+                  <span className="font-semibold">
+                    {selectedMemberIds.length} selected
+                  </span>
+                  {selectedMemberIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMemberIds([])}
+                      className="text-[#828D6C] underline hover:text-[#172E23]"
+                    >
+                      Clear selection
+                    </button>
+                  )}
+                  <span className="text-[#828D6C]">
+                    (Only approved, active members with issued IDs can be exported)
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {admin.role === "super_admin" && (
+                    <button
+                      type="button"
+                      disabled={selectedMemberIds.length === 0}
+                      onClick={() => setBulkDirectoryOpen(true)}
+                      className={UI.btnSecondary}
+                    >
+                      <Globe className="h-4 w-4" aria-hidden="true" />
+                      Manage Public Directory ({selectedMemberIds.length})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={selectedMemberIds.length === 0}
+                    onClick={async () => {
+                      setBulkPrintOpen(true);
+                      setBulkPrintLoading(true);
+                      setBulkPrintError("");
+                      try {
+                        const res = await fetch("/api/admin/members/printable-ids", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            mode: "selected",
+                            memberIds: selectedMemberIds,
+                          }),
+                        });
+                        const rawText = await res.text();
+                        let data: {
+                          error?: string;
+                          items?: PrintableMemberItem[];
+                          templateConfig?: IdTemplateConfig;
+                          activeTemplateName?: string;
+                        } = {};
+                        try {
+                          data = JSON.parse(rawText);
+                        } catch {
+                          // Non-JSON response
+                        }
+                        if (!res.ok) {
+                          const msg =
+                            data.error ||
+                            `Request failed (HTTP ${res.status}).`;
+                          setBulkPrintError(msg);
+                          setBulkPrintItems([]);
+                          toast.error(msg);
+                          return;
+                        }
+                        setBulkPrintItems(data.items || []);
+                        setBulkPrintTemplate(data.templateConfig || null);
+                        setBulkPrintTemplateName(
+                          data.activeTemplateName || "Default 4-H ID Layout"
+                        );
+                      } catch {
+                        const msg = "Network error while preparing printable IDs.";
+                        setBulkPrintError(msg);
+                        toast.error(msg);
+                      } finally {
+                        setBulkPrintLoading(false);
+                      }
+                    }}
+                    className={UI.btnSecondary}
+                  >
+                    <Printer className="h-4 w-4" aria-hidden="true" />
+                    Download Selected IDs ({selectedMemberIds.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleBulkExport("all_matching")}
+                    className={UI.btnPrimary}
+                  >
+                    <Printer className="h-4 w-4" aria-hidden="true" />
+                    Download All Matching Approved IDs
+                  </button>
+                </div>
+              </div>
+              </>
+            )}
+
+            {/* Mobile Compact Members List */}
+            <div className="divide-y divide-[#172E23]/10 overflow-hidden rounded-2xl border border-[#172E23]/12 bg-white md:hidden">
+              {members.length === 0 ? (
+                <p className="px-4 py-8 text-center text-sm text-[#738269]">
+                  No member records found.
+                </p>
+              ) : (
+                members.map((m) => {
+                  const isPrintableEligible =
+                    m.approvalStatus === "approved" &&
+                    Boolean(m.membershipNumber) &&
+                    !m.isRevoked &&
+                    !m.isArchived;
+
+                  const mobileActions: MobileRowActionItem[] = [
+                    {
+                      label: "View Member Details",
+                      tone: "primary",
+                      onClick: () => router.push(`/admin/members/${m.id}`),
+                    },
+                  ];
+                  if (m.pendingFlag) {
+                    mobileActions.push({
+                      label: "Review Duplicate",
+                      onClick: () => {
+                        setMemberActionError("");
+                        setReviewMember(m);
+                      },
+                    });
+                  }
+                  if (!m.isArchived && !m.isRevoked && !m.pendingFlag) {
+                    if (m.approvalStatus !== "approved") {
+                      mobileActions.push({
+                        label: "Approve Application",
+                        onClick: async () => {
+                          setMemberActionLoading(true);
+                          try {
+                            const res = await fetch("/api/admin/members", {
+                              method: "PATCH",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({
+                                id: m.id,
+                                approvalStatus: "approved",
+                              }),
+                            });
+                            const d = await res.json();
+                            if (!res.ok) {
+                              setStatusMsg(d.error || "Unable to approve member.");
+                              return;
+                            }
+                            setStatusMsg(
+                              `Approved ${d.item.fullName} — Official ID: ${d.item.membershipNumber}`
+                            );
+                            loadTabData();
+                          } finally {
+                            setMemberActionLoading(false);
+                          }
+                        },
+                      });
+                    }
+                    if (m.approvalStatus === "pending") {
+                      mobileActions.push({
+                        label: "Reject Application",
+                        onClick: async () => {
+                          const res = await fetch("/api/admin/members", {
+                            method: "PATCH",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                              id: m.id,
+                              approvalStatus: "declined",
+                            }),
+                          });
+                          if (res.ok) {
+                            setStatusMsg(`Rejected application for ${m.fullName}`);
+                            loadTabData();
+                          }
+                        },
+                      });
+                    }
+                    mobileActions.push({
+                      label:
+                        m.orientationStatus === "attended"
+                          ? "Unmark Orientation"
+                          : "Mark Orientation",
+                      onClick: async () => {
+                        const nextOrientation =
+                          m.orientationStatus === "attended" ? "pending" : "attended";
+                        const res = await fetch("/api/admin/members", {
+                          method: "PATCH",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            id: m.id,
+                            action: "set_orientation",
+                            orientationStatus: nextOrientation,
+                          }),
+                        });
+                        if (res.ok) {
+                          setStatusMsg(
+                            `Updated orientation for ${m.fullName} to ${nextOrientation}`
+                          );
+                          loadTabData();
+                        }
+                      },
+                    });
+                    mobileActions.push({
+                      label: "Revoke & Archive",
+                      tone: "danger",
+                      onClick: () => {
+                        setMemberActionError("");
+                        setRevokeReason("");
+                        setRevokeMember(m);
+                      },
+                    });
+                  }
+                  if (m.isArchived) {
+                    mobileActions.push({
+                      label: "Restore Record",
+                      onClick: async () => {
+                        const res = await fetch("/api/admin/members", {
+                          method: "PATCH",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            id: m.id,
+                            action: "restore",
+                          }),
+                        });
+                        const d = await res.json();
+                        if (!res.ok) {
+                          setStatusMsg(d.error || "Unable to restore record.");
+                          return;
+                        }
+                        setStatusMsg(`Restored ${m.fullName}.`);
+                        loadTabData();
+                      },
+                    });
+                  }
+
+                  const badgeLabel = m.isRevoked
+                    ? "Revoked"
+                    : m.isArchived
+                      ? "Archived"
+                      : m.pendingFlag
+                        ? "Flagged"
+                        : m.approvalStatus;
+
+                  const isPublicOn = isEligibleForPublicDirectory({
+                    approvalStatus: m.approvalStatus,
+                    isRevoked: m.isRevoked,
+                    isArchived: m.isArchived,
+                    birthDate: m.birthDate,
+                    publicDirectoryConsent: Boolean(m.publicDirectoryConsent),
+                    publicDirectoryConsentAt: m.publicDirectoryConsentAt ?? null,
+                    publicDirectoryConsentSource: m.publicDirectoryConsentSource ?? null,
+                    publicDirectoryConsentBasis: m.publicDirectoryConsentBasis ?? null,
+                    publicDirectoryWithdrawnAt: m.publicDirectoryWithdrawnAt ?? null,
+                    publicDirectorySuppressed: Boolean(m.publicDirectorySuppressed),
+                    publicDirectorySlug: m.publicDirectorySlug ?? null,
+                  });
+
+                  return (
+                    <MobileRecordRow
+                      key={m.id}
+                      checkbox={
+                        admin && canDownloadPrintableIds(admin.role) ? (
+                          <input
+                            type="checkbox"
+                            disabled={
+                              admin.role !== "super_admin" && !isPrintableEligible
+                            }
+                            aria-label={`Select ${m.fullName}`}
+                            checked={selectedMemberIds.includes(m.id)}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedMemberIds((prev) =>
+                                  prev.includes(m.id) ? prev : [...prev, m.id]
+                                );
+                              } else {
+                                setSelectedMemberIds((prev) =>
+                                  prev.filter((id) => id !== m.id)
+                                );
+                              }
+                            }}
+                          />
+                        ) : undefined
+                      }
+                      leading={
+                        <MemberAvatar
+                          src={(m as { profilePhotoUrl?: string | null }).profilePhotoUrl}
+                          name={m.fullName}
+                          size="sm"
+                        />
+                      }
+                      title={
+                        <Link
+                          href={`/admin/members/${m.id}`}
+                          className="hover:underline"
+                        >
+                          {m.fullName}
+                        </Link>
+                      }
+                      badge={
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium capitalize ${
+                            m.isRevoked
+                              ? "bg-red-100 text-red-800"
+                              : m.pendingFlag
+                                ? "bg-amber-100 text-amber-900"
+                                : m.approvalStatus === "approved" && !m.isArchived
+                                  ? "bg-[#DCEB97] text-[#172E23]"
+                                  : "bg-[#F5F4EE] text-[#172E23]"
+                          }`}
+                        >
+                          {badgeLabel}
+                        </span>
+                      }
+                      meta={`${m.membershipNumber ?? "Pending ID"} · ${m.municipality} · Directory: ${isPublicOn ? "ON" : "OFF"}`}
+                      actions={mobileActions}
+                    />
+                  );
+                })
+              )}
+            </div>
+
+            <div className="hidden overflow-x-auto rounded-2xl border border-[#172E23]/12 bg-white md:block">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-[#172E23]/12 bg-[#F5F4EE] text-xs uppercase text-[#828D6C]">
                   <tr>
+                    {admin && canDownloadPrintableIds(admin.role) && (
+                      <th className="w-10 px-3 py-3">
+                        <input
+                          type="checkbox"
+                          aria-label="Select members on this page"
+                          checked={
+                            members.length > 0 &&
+                            members
+                              .filter(
+                                (m) =>
+                                  admin.role === "super_admin" ||
+                                  (m.approvalStatus === "approved" &&
+                                    Boolean(m.membershipNumber) &&
+                                    !m.isRevoked &&
+                                    !m.isArchived)
+                              )
+                              .every((m) => selectedMemberIds.includes(m.id)) &&
+                            members.some(
+                              (m) =>
+                                admin.role === "super_admin" ||
+                                (m.approvalStatus === "approved" &&
+                                  Boolean(m.membershipNumber) &&
+                                  !m.isRevoked &&
+                                  !m.isArchived)
+                            )
+                          }
+                          onChange={(e) => {
+                            const eligibleIds = members
+                              .filter(
+                                (m) =>
+                                  admin.role === "super_admin" ||
+                                  (m.approvalStatus === "approved" &&
+                                    Boolean(m.membershipNumber) &&
+                                    !m.isRevoked &&
+                                    !m.isArchived)
+                              )
+                              .map((m) => m.id);
+                            if (e.target.checked) {
+                              setSelectedMemberIds((prev) =>
+                                Array.from(new Set([...prev, ...eligibleIds]))
+                              );
+                            } else {
+                              setSelectedMemberIds((prev) =>
+                                prev.filter((id) => !eligibleIds.includes(id))
+                              );
+                            }
+                          }}
+                        />
+                      </th>
+                    )}
                     <th className="px-4 py-3">ID Number</th>
                     <th className="px-4 py-3">Name</th>
                     <th className="px-4 py-3">Location</th>
@@ -643,13 +1290,60 @@ export function AdminPortalClient({
                 <tbody className="divide-y divide-[#18382B]/10">
                   {members.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="px-4 py-8 text-center text-[#738269]">
+                      <td
+                        colSpan={admin && canDownloadPrintableIds(admin.role) ? 6 : 5}
+                        className="px-4 py-8 text-center text-[#738269]"
+                      >
                         No member records found.
                       </td>
                     </tr>
                   ) : (
-                    members.map((m) => (
+                    members.map((m) => {
+                      const isPrintableEligible =
+                        m.approvalStatus === "approved" &&
+                        Boolean(m.membershipNumber) &&
+                        !m.isRevoked &&
+                        !m.isArchived;
+                      const isPublicOn = isEligibleForPublicDirectory({
+                        approvalStatus: m.approvalStatus,
+                        isRevoked: m.isRevoked,
+                        isArchived: m.isArchived,
+                        birthDate: m.birthDate,
+                        publicDirectoryConsent: Boolean(m.publicDirectoryConsent),
+                        publicDirectoryConsentAt: m.publicDirectoryConsentAt ?? null,
+                        publicDirectoryConsentSource:
+                          m.publicDirectoryConsentSource ?? null,
+                        publicDirectoryConsentBasis:
+                          m.publicDirectoryConsentBasis ?? null,
+                        publicDirectoryWithdrawnAt: m.publicDirectoryWithdrawnAt ?? null,
+                        publicDirectorySuppressed: Boolean(m.publicDirectorySuppressed),
+                        publicDirectorySlug: m.publicDirectorySlug ?? null,
+                      });
+                      return (
                       <tr key={m.id} className="hover:bg-[#F5F4EE]/45">
+                        {admin && canDownloadPrintableIds(admin.role) && (
+                          <td className="px-3 py-3">
+                            <input
+                              type="checkbox"
+                              disabled={
+                                admin.role !== "super_admin" && !isPrintableEligible
+                              }
+                              aria-label={`Select ${m.fullName}`}
+                              checked={selectedMemberIds.includes(m.id)}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedMemberIds((prev) =>
+                                    prev.includes(m.id) ? prev : [...prev, m.id]
+                                  );
+                                } else {
+                                  setSelectedMemberIds((prev) =>
+                                    prev.filter((id) => id !== m.id)
+                                  );
+                                }
+                              }}
+                            />
+                          </td>
+                        )}
                         <td className="px-4 py-3 font-mono text-xs font-semibold text-[#172E23]">
                           {m.membershipNumber ?? (
                             <span className="font-sans text-xs font-medium text-[#828D6C]">
@@ -701,6 +1395,15 @@ export function AdminPortalClient({
                               }`}
                             >
                               Orientation: {m.orientationStatus || "pending"}
+                            </span>
+                            <span
+                              className={`inline-flex rounded-full px-2.5 py-0.5 font-medium ${
+                                isPublicOn
+                                  ? "bg-[#DCEB97]/70 text-[#172E23]"
+                                  : "bg-[#F5F4EE] text-[#828D6C]"
+                              }`}
+                            >
+                              Directory: {isPublicOn ? "ON" : "OFF"}
                             </span>
                             {m.isRevoked && (
                               <span className="inline-flex rounded-full bg-red-100 px-2.5 py-0.5 font-medium text-red-800">
@@ -857,11 +1560,48 @@ export function AdminPortalClient({
                           </div>
                         </td>
                       </tr>
-                    ))
+                    );
+                    })
                   )}
                 </tbody>
               </table>
             </div>
+
+            <BulkIdPrintDialog
+              open={bulkPrintOpen}
+              onClose={() => setBulkPrintOpen(false)}
+              loading={bulkPrintLoading}
+              error={bulkPrintError}
+              items={bulkPrintItems}
+              templateConfig={bulkPrintTemplate}
+              activeTemplateName={bulkPrintTemplateName}
+            />
+
+            <BulkPublicDirectoryDialog
+              open={bulkDirectoryOpen}
+              onClose={() => setBulkDirectoryOpen(false)}
+              selectedMembers={members
+                .filter((m) => selectedMemberIds.includes(m.id))
+                .map((m) => ({
+                  id: m.id,
+                  fullName: m.fullName,
+                  membershipNumber: m.membershipNumber,
+                  approvalStatus: m.approvalStatus,
+                  isRevoked: m.isRevoked,
+                  isArchived: m.isArchived,
+                  birthDate: m.birthDate,
+                  publicDirectoryConsent: Boolean(m.publicDirectoryConsent),
+                  publicDirectoryConsentAt: m.publicDirectoryConsentAt ?? null,
+                  publicDirectoryConsentSource: m.publicDirectoryConsentSource ?? null,
+                  publicDirectoryConsentBasis: m.publicDirectoryConsentBasis ?? null,
+                  publicDirectoryWithdrawnAt: m.publicDirectoryWithdrawnAt ?? null,
+                  publicDirectorySuppressed: Boolean(m.publicDirectorySuppressed),
+                  publicDirectorySlug: m.publicDirectorySlug ?? null,
+                }))}
+              onCompleted={async () => {
+                await loadTabData();
+              }}
+            />
 
             {/* Side-by-Side Duplicate Comparison Modal */}
             {reviewMember && reviewMember.pendingFlag && (
@@ -1252,6 +1992,10 @@ export function AdminPortalClient({
                             chapterId: newMember.chapterId
                               ? Number(newMember.chapterId)
                               : null,
+                            sexAssignedAtBirth: newMember.sexAssignedAtBirth || null,
+                            emergencyContactName: newMember.emergencyContactName || null,
+                            emergencyContactNumber: newMember.emergencyContactNumber || null,
+                            emergencyContactAddress: newMember.emergencyContactAddress || null,
                           }),
                         });
                         const data = await res.json();
@@ -1263,16 +2007,27 @@ export function AdminPortalClient({
                         }
                         setCreateMemberOpen(false);
                         setNewMember({
-                          fullName: "",
+                          firstName: "",
+                          middleName: "",
+                          lastName: "",
                           email: "",
                           contactNumber: "",
                           birthDate: "",
+                          sexAssignedAtBirth: "",
                           interestArea: INTEREST_AREAS[0] as string,
-                          province: "",
-                          municipality: "",
+                          province: "Oriental Mindoro",
+                          municipality: "City of Calapan",
                           barangay: "",
+                          provinceCode: "",
+                          cityCode: "",
+                          barangayCode: "",
+                          addressDetails: "",
+                          manualAddressFallback: false,
                           chapterId: "",
                           chapterAffiliationText: "",
+                          emergencyContactName: "",
+                          emergencyContactNumber: "",
+                          emergencyContactAddress: "",
                           approvalStatus: "pending",
                           adminNotes: "",
                         });
@@ -1295,22 +2050,82 @@ export function AdminPortalClient({
                         Personal Information
                       </h3>
                       <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <div className="sm:col-span-2">
+                        <div>
                           <label
-                            htmlFor="admin-m-name"
+                            htmlFor="admin-m-first-name"
                             className="block text-sm font-medium text-[#172E23]"
                           >
-                            Full Name <span className="text-red-700">*</span>
+                            First Name <span className="text-red-700">*</span>
                           </label>
                           <input
-                            id="admin-m-name"
+                            id="admin-m-first-name"
                             type="text"
                             required
-                            value={newMember.fullName}
+                            value={newMember.firstName}
                             onChange={(e) =>
-                              setNewMember({ ...newMember, fullName: e.target.value })
+                              setNewMember({ ...newMember, firstName: e.target.value })
                             }
                             className={`mt-1.5 ${UI.input}`}
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="admin-m-middle-name"
+                            className="block text-sm font-medium text-[#172E23]"
+                          >
+                            Middle Name
+                          </label>
+                          <input
+                            id="admin-m-middle-name"
+                            type="text"
+                            value={newMember.middleName}
+                            onChange={(e) =>
+                              setNewMember({ ...newMember, middleName: e.target.value })
+                            }
+                            placeholder="Optional"
+                            className={`mt-1.5 ${UI.input}`}
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="admin-m-last-name"
+                            className="block text-sm font-medium text-[#172E23]"
+                          >
+                            Last Name <span className="text-red-700">*</span>
+                          </label>
+                          <input
+                            id="admin-m-last-name"
+                            type="text"
+                            required
+                            value={newMember.lastName}
+                            onChange={(e) =>
+                              setNewMember({ ...newMember, lastName: e.target.value })
+                            }
+                            className={`mt-1.5 ${UI.input}`}
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="admin-m-sex"
+                            className="block text-sm font-medium text-[#172E23]"
+                          >
+                            Sex Assigned at Birth
+                          </label>
+                          <CustomSelect
+                            id="admin-m-sex"
+                            aria-label="Sex Assigned at Birth"
+                            value={newMember.sexAssignedAtBirth}
+                            onValueChange={(val) =>
+                              setNewMember({ ...newMember, sexAssignedAtBirth: val })
+                            }
+                            options={[
+                              { value: "", label: "Optional — Select" },
+                              ...SEX_ASSIGNED_AT_BIRTH_OPTIONS.map((opt) => ({
+                                value: opt,
+                                label: opt,
+                              })),
+                            ]}
+                            className="mt-1.5 w-full"
                           />
                         </div>
                         <div>
@@ -1396,61 +2211,37 @@ export function AdminPortalClient({
                       <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-[#828D6C]">
                         Location &amp; Chapter Affiliation
                       </h3>
-                      <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3">
-                        <div>
-                          <label
-                            htmlFor="admin-m-prov"
-                            className="block text-sm font-medium text-[#172E23]"
-                          >
-                            Province <span className="text-red-700">*</span>
-                          </label>
-                          <input
-                            id="admin-m-prov"
-                            type="text"
-                            required
-                            value={newMember.province}
-                            onChange={(e) =>
-                              setNewMember({ ...newMember, province: e.target.value })
-                            }
-                            className={`mt-1.5 ${UI.input}`}
-                          />
-                        </div>
-                        <div>
-                          <label
-                            htmlFor="admin-m-muni"
-                            className="block text-sm font-medium text-[#172E23]"
-                          >
-                            City / Municipality <span className="text-red-700">*</span>
-                          </label>
-                          <input
-                            id="admin-m-muni"
-                            type="text"
-                            required
-                            value={newMember.municipality}
-                            onChange={(e) =>
-                              setNewMember({ ...newMember, municipality: e.target.value })
-                            }
-                            className={`mt-1.5 ${UI.input}`}
-                          />
-                        </div>
-                        <div>
-                          <label
-                            htmlFor="admin-m-brgy"
-                            className="block text-sm font-medium text-[#172E23]"
-                          >
-                            Barangay <span className="text-red-700">*</span>
-                          </label>
-                          <input
-                            id="admin-m-brgy"
-                            type="text"
-                            required
-                            value={newMember.barangay}
-                            onChange={(e) =>
-                              setNewMember({ ...newMember, barangay: e.target.value })
-                            }
-                            className={`mt-1.5 ${UI.input}`}
-                          />
-                        </div>
+                      <div className="mt-3">
+                        <PsgcAddressSelector
+                          idPrefix="admin-m"
+                          defaultToCalapan
+                          compact
+                          value={{
+                            province: newMember.province,
+                            municipality: newMember.municipality,
+                            barangay: newMember.barangay,
+                            provinceCode: newMember.provinceCode,
+                            cityCode: newMember.cityCode,
+                            barangayCode: newMember.barangayCode,
+                            addressDetails: newMember.addressDetails,
+                            manualAddressFallback: newMember.manualAddressFallback,
+                          }}
+                          onChange={(next) =>
+                            setNewMember((prev) => ({
+                              ...prev,
+                              province: next.province,
+                              municipality: next.municipality,
+                              barangay: next.barangay,
+                              provinceCode: next.provinceCode || "",
+                              cityCode: next.cityCode || "",
+                              barangayCode: next.barangayCode || "",
+                              addressDetails: next.addressDetails || "",
+                              manualAddressFallback: Boolean(next.manualAddressFallback),
+                            }))
+                          }
+                        />
+                      </div>
+                      <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
                         <div className="sm:col-span-2">
                           <label
                             htmlFor="admin-m-chapter"
@@ -1535,6 +2326,69 @@ export function AdminPortalClient({
                             className="mt-1.5 w-full"
                           />
                         </div>
+                        <div>
+                          <label
+                            htmlFor="admin-m-emergency-name"
+                            className="block text-sm font-medium text-[#172E23]"
+                          >
+                            Emergency Contact Name
+                          </label>
+                          <input
+                            id="admin-m-emergency-name"
+                            type="text"
+                            value={newMember.emergencyContactName}
+                            onChange={(e) =>
+                              setNewMember({
+                                ...newMember,
+                                emergencyContactName: e.target.value,
+                              })
+                            }
+                            placeholder="Optional"
+                            className={`mt-1.5 ${UI.input}`}
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="admin-m-emergency-phone"
+                            className="block text-sm font-medium text-[#172E23]"
+                          >
+                            Emergency Contact Number
+                          </label>
+                          <input
+                            id="admin-m-emergency-phone"
+                            type="tel"
+                            value={newMember.emergencyContactNumber}
+                            onChange={(e) =>
+                              setNewMember({
+                                ...newMember,
+                                emergencyContactNumber: e.target.value,
+                              })
+                            }
+                            placeholder="Optional"
+                            className={`mt-1.5 ${UI.input}`}
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label
+                            htmlFor="admin-m-emergency-address"
+                            className="block text-sm font-medium text-[#172E23]"
+                          >
+                            Emergency Contact Address
+                          </label>
+                          <input
+                            id="admin-m-emergency-address"
+                            type="text"
+                            value={newMember.emergencyContactAddress}
+                            onChange={(e) =>
+                              setNewMember({
+                                ...newMember,
+                                emergencyContactAddress: e.target.value,
+                              })
+                            }
+                            placeholder="Optional"
+                            className={`mt-1.5 ${UI.input}`}
+                          />
+                        </div>
                         <div className="sm:col-span-2">
                           <label
                             htmlFor="admin-m-notes"
@@ -1593,10 +2447,24 @@ export function AdminPortalClient({
             : events;
 
           return (
-            <div className="space-y-6">
-              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div className="space-y-4 md:space-y-6">
+              <MobileSingleRowToolbar
+                searchValue={eventQuery}
+                onSearchChange={setEventQuery}
+                searchPlaceholder="Search events..."
+                searchAriaLabel="Search events"
+                onCreateClick={() => {
+                  setEditingEventId(null);
+                  setEventError("");
+                  setNewEvent(EMPTY_EVENT);
+                  setEventModalOpen(true);
+                }}
+                createLabel="Add Event"
+              />
+
+              <div className="hidden flex-col justify-between gap-3 md:flex sm:flex-row sm:items-center">
                 <div>
-                  <h1 className="text-2xl font-semibold text-[#172E23]">
+                  <h1 className="hidden text-2xl font-semibold text-[#172E23] lg:block">
                     Events Management ({filteredEvents.length})
                   </h1>
                   <p className="mt-1 text-xs text-[#202520]/65">
@@ -1630,7 +2498,75 @@ export function AdminPortalClient({
                 </div>
               </div>
 
-              <div className="overflow-x-auto rounded-2xl border border-[#172E23]/12 bg-white">
+              <div className="divide-y divide-[#172E23]/10 overflow-hidden rounded-2xl border border-[#172E23]/12 bg-white md:hidden">
+                {filteredEvents.length === 0 ? (
+                  <p className="px-4 py-8 text-center text-sm text-[#828D6C]">
+                    No events found. Tap + to create one.
+                  </p>
+                ) : (
+                  filteredEvents.map((ev) => (
+                    <MobileRecordRow
+                      key={ev.id}
+                      title={ev.title}
+                      badge={
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            ev.isPublished
+                              ? "bg-[#DCEB97] text-[#172E23]"
+                              : "bg-[#F5F4EE] text-[#202520]/70"
+                          }`}
+                        >
+                          {ev.isPublished ? "Published" : "Draft"}
+                        </span>
+                      }
+                      meta={`${new Date(ev.eventDate).toLocaleDateString()} · ${ev.location}`}
+                      actions={[
+                        {
+                          label: "Edit Event",
+                          tone: "primary",
+                          onClick: () => {
+                            setEditingEventId(ev.id);
+                            setEventError("");
+                            setNewEvent({
+                              title: ev.title,
+                              summary: ev.summary || "",
+                              description: ev.description || "",
+                              eventDate: toDateTimeLocal(ev.eventDate),
+                              location: ev.location,
+                              province: ev.province,
+                              category: ev.category || "training",
+                              isPublished: ev.isPublished,
+                            });
+                            setEventModalOpen(true);
+                          },
+                        },
+                        {
+                          label: ev.isPublished ? "Unpublish" : "Publish",
+                          onClick: async () => {
+                            await fetch("/api/admin/events", {
+                              method: "PATCH",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ id: ev.id, isPublished: !ev.isPublished }),
+                            });
+                            loadTabData();
+                          },
+                        },
+                        {
+                          label: "Delete Event",
+                          tone: "danger",
+                          onClick: () =>
+                            setDeleteTarget({
+                              label: `event "${ev.title}"`,
+                              endpoint: `/api/admin/events?id=${ev.id}`,
+                            }),
+                        },
+                      ]}
+                    />
+                  ))
+                )}
+              </div>
+
+              <div className="hidden overflow-x-auto rounded-2xl border border-[#172E23]/12 bg-white md:block">
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-[#18382B]/15 bg-[#F7F6F0] text-xs uppercase text-[#738269]">
                     <tr>
@@ -1748,10 +2684,24 @@ export function AdminPortalClient({
             : articles;
 
           return (
-            <div className="space-y-6">
-              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div className="space-y-4 md:space-y-6">
+              <MobileSingleRowToolbar
+                searchValue={articleQuery}
+                onSearchChange={setArticleQuery}
+                searchPlaceholder="Search articles..."
+                searchAriaLabel="Search articles"
+                onCreateClick={() => {
+                  setEditingArticleId(null);
+                  setArticleError("");
+                  setNewArticle(EMPTY_ARTICLE);
+                  setArticleModalOpen(true);
+                }}
+                createLabel="Add Article"
+              />
+
+              <div className="hidden flex-col justify-between gap-3 md:flex sm:flex-row sm:items-center">
                 <div>
-                  <h1 className="text-2xl font-semibold text-[#172E23]">
+                  <h1 className="hidden text-2xl font-semibold text-[#172E23] lg:block">
                     News &amp; Articles ({filteredArticles.length})
                   </h1>
                   <p className="mt-1 text-xs text-[#202520]/65">
@@ -1785,7 +2735,74 @@ export function AdminPortalClient({
                 </div>
               </div>
 
-              <div className="overflow-x-auto rounded-2xl border border-[#172E23]/12 bg-white">
+              <div className="divide-y divide-[#172E23]/10 overflow-hidden rounded-2xl border border-[#172E23]/12 bg-white md:hidden">
+                {filteredArticles.length === 0 ? (
+                  <p className="px-4 py-8 text-center text-sm text-[#828D6C]">
+                    No articles found. Tap + to publish one.
+                  </p>
+                ) : (
+                  filteredArticles.map((a) => (
+                    <MobileRecordRow
+                      key={a.id}
+                      title={a.title}
+                      badge={
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            a.isPublished
+                              ? "bg-[#DCEB97] text-[#172E23]"
+                              : "bg-[#F5F4EE] text-[#202520]/70"
+                          }`}
+                        >
+                          {a.isPublished ? "Published" : "Draft"}
+                        </span>
+                      }
+                      meta={`${a.category.replace("_", " ")} · ${a.authorName}`}
+                      actions={[
+                        {
+                          label: "Edit Article",
+                          tone: "primary",
+                          onClick: () => {
+                            setEditingArticleId(a.id);
+                            setArticleError("");
+                            setNewArticle({
+                              title: a.title,
+                              excerpt: a.excerpt || "",
+                              content: a.content || "",
+                              category: a.category || "story",
+                              authorName: a.authorName,
+                              isFeatured: a.isFeatured,
+                              isPublished: a.isPublished,
+                            });
+                            setArticleModalOpen(true);
+                          },
+                        },
+                        {
+                          label: a.isPublished ? "Unpublish" : "Publish",
+                          onClick: async () => {
+                            await fetch("/api/admin/articles", {
+                              method: "PATCH",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ id: a.id, isPublished: !a.isPublished }),
+                            });
+                            loadTabData();
+                          },
+                        },
+                        {
+                          label: "Delete Article",
+                          tone: "danger",
+                          onClick: () =>
+                            setDeleteTarget({
+                              label: `article "${a.title}"`,
+                              endpoint: `/api/admin/articles?id=${a.id}`,
+                            }),
+                        },
+                      ]}
+                    />
+                  ))
+                )}
+              </div>
+
+              <div className="hidden overflow-x-auto rounded-2xl border border-[#172E23]/12 bg-white md:block">
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-[#18382B]/15 bg-[#F7F6F0] text-xs uppercase text-[#738269]">
                     <tr>
@@ -1903,10 +2920,24 @@ export function AdminPortalClient({
             : chapters;
 
           return (
-            <div className="space-y-6">
-              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div className="space-y-4 md:space-y-6">
+              <MobileSingleRowToolbar
+                searchValue={chapterQuery}
+                onSearchChange={setChapterQuery}
+                searchPlaceholder="Search chapters..."
+                searchAriaLabel="Search chapters"
+                onCreateClick={() => {
+                  setEditingChapterId(null);
+                  setChapterError("");
+                  setNewChapter(EMPTY_CHAPTER);
+                  setChapterModalOpen(true);
+                }}
+                createLabel="Add Chapter"
+              />
+
+              <div className="hidden flex-col justify-between gap-3 md:flex sm:flex-row sm:items-center">
                 <div>
-                  <h1 className="text-2xl font-semibold text-[#172E23]">
+                  <h1 className="hidden text-2xl font-semibold text-[#172E23] lg:block">
                     Chapters Management ({filteredChapters.length})
                   </h1>
                   <p className="mt-1 text-xs text-[#202520]/65">
@@ -1940,7 +2971,78 @@ export function AdminPortalClient({
                 </div>
               </div>
 
-              <div className="overflow-x-auto rounded-2xl border border-[#172E23]/12 bg-white">
+              <div className="divide-y divide-[#172E23]/10 overflow-hidden rounded-2xl border border-[#172E23]/12 bg-white md:hidden">
+                {filteredChapters.length === 0 ? (
+                  <p className="px-4 py-8 text-center text-sm text-[#828D6C]">
+                    No chapters found. Tap + to create one.
+                  </p>
+                ) : (
+                  filteredChapters.map((ch) => (
+                    <MobileRecordRow
+                      key={ch.id}
+                      title={
+                        <Link
+                          href={`/admin/chapters/${ch.id}`}
+                          className="hover:underline"
+                        >
+                          {ch.name}
+                        </Link>
+                      }
+                      badge={
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium capitalize ${
+                            ch.status === "active"
+                              ? "bg-[#DCEB97] text-[#172E23]"
+                              : "bg-[#F5F4EE] text-[#202520]/70"
+                          }`}
+                        >
+                          {ch.status}
+                        </span>
+                      }
+                      meta={`${ch.municipality}, ${ch.province}${
+                        ch.coordinatorName ? ` · ${ch.coordinatorName}` : ""
+                      }`}
+                      actions={[
+                        {
+                          label: "Open Chapter Workspace",
+                          tone: "primary",
+                          onClick: () => router.push(`/admin/chapters/${ch.id}`),
+                        },
+                        {
+                          label: "Edit Chapter",
+                          onClick: () => {
+                            setEditingChapterId(ch.id);
+                            setChapterError("");
+                            setNewChapter({
+                              name: ch.name,
+                              province: ch.province,
+                              municipality: ch.municipality,
+                              barangay: ch.barangay || "",
+                              description: ch.description || "",
+                              coordinatorName: ch.coordinatorName || "",
+                              contactEmail: ch.contactEmail || "",
+                              contactPhone: ch.contactPhone || "",
+                              status: ch.status || "active",
+                            });
+                            setChapterModalOpen(true);
+                          },
+                        },
+                        {
+                          label: "Delete Chapter",
+                          tone: "danger",
+                          onClick: () =>
+                            setDeleteTarget({
+                              label: `chapter "${ch.name}"`,
+                              endpoint: `/api/admin/chapters?id=${ch.id}`,
+                            }),
+                        },
+                      ]}
+                    />
+                  ))
+                )}
+              </div>
+
+              <div className="hidden overflow-x-auto rounded-2xl border border-[#172E23]/12 bg-white md:block">
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-[#18382B]/15 bg-[#F7F6F0] text-xs uppercase text-[#738269]">
                     <tr>
@@ -2044,8 +3146,8 @@ export function AdminPortalClient({
         })()}
 
         {tab === "org_chart" && (
-          <div className="space-y-6">
-            <div>
+          <div className="space-y-3 lg:space-y-6">
+            <div className="hidden lg:block">
               <h1 className="text-2xl font-semibold text-[#172E23]">
                 Organizational Chart Management
               </h1>
@@ -2071,10 +3173,24 @@ export function AdminPortalClient({
             : farms;
 
           return (
-            <div className="space-y-6">
-              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div className="space-y-4 md:space-y-6">
+              <MobileSingleRowToolbar
+                searchValue={farmQuery}
+                onSearchChange={setFarmQuery}
+                searchPlaceholder="Search farms..."
+                searchAriaLabel="Search farms"
+                onCreateClick={() => {
+                  setEditingFarmId(null);
+                  setFarmError("");
+                  setNewFarm(EMPTY_FARM);
+                  setFarmModalOpen(true);
+                }}
+                createLabel="Add Farm"
+              />
+
+              <div className="hidden flex-col justify-between gap-3 md:flex sm:flex-row sm:items-center">
                 <div>
-                  <h1 className="text-2xl font-semibold text-[#172E23]">
+                  <h1 className="hidden text-2xl font-semibold text-[#172E23] lg:block">
                     Farms &amp; Offerings ({filteredFarms.length})
                   </h1>
                   <p className="mt-1 text-xs text-[#202520]/65">
@@ -2108,7 +3224,117 @@ export function AdminPortalClient({
                 </div>
               </div>
 
-              <div className="overflow-x-auto rounded-2xl border border-[#172E23]/12 bg-white">
+              <div className="divide-y divide-[#172E23]/10 overflow-hidden rounded-2xl border border-[#172E23]/12 bg-white md:hidden">
+                {filteredFarms.length === 0 ? (
+                  <p className="px-4 py-8 text-center text-sm text-[#828D6C]">
+                    No farms found. Tap + to add one.
+                  </p>
+                ) : (
+                  filteredFarms.map((f) => {
+                    const cats = Array.isArray(f.productCategories)
+                      ? f.productCategories.join(", ")
+                      : typeof f.productCategories === "string"
+                        ? (() => {
+                            try {
+                              const parsed = JSON.parse(f.productCategories);
+                              return Array.isArray(parsed) ? parsed.join(", ") : f.productCategories;
+                            } catch {
+                              return f.productCategories;
+                            }
+                          })()
+                        : "";
+
+                    return (
+                      <MobileRecordRow
+                        key={f.id}
+                        title={f.name}
+                        badge={
+                          <span
+                            className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                              f.isPublished
+                                ? "bg-[#DCEB97] text-[#172E23]"
+                                : "bg-[#F5F4EE] text-[#202520]/70"
+                            }`}
+                          >
+                            {f.isPublished ? "Published" : "Draft"}
+                          </span>
+                        }
+                        meta={`${f.ownerDisplayName} · ${f.municipality}`}
+                        actions={[
+                          {
+                            label: "Edit Farm",
+                            tone: "primary",
+                            onClick: () => {
+                              setEditingFarmId(f.id);
+                              setFarmError("");
+                              setFarmImgFile(null);
+                              setFarmImgCaption("");
+                              setFarmGalleryImages(
+                                ((f as unknown as { images?: typeof farmGalleryImages }).images) || []
+                              );
+                              setNewFarm({
+                                name: f.name,
+                                primaryMemberId: (f as unknown as { primaryMemberId?: number | null }).primaryMemberId
+                                  ? String((f as unknown as { primaryMemberId?: number | null }).primaryMemberId)
+                                  : "",
+                                primaryRelationshipType:
+                                  (f as unknown as { primaryRelationshipType?: string | null }).primaryRelationshipType ||
+                                  "steward",
+                                chapterId: (f as unknown as { chapterId?: number | null }).chapterId
+                                  ? String((f as unknown as { chapterId?: number | null }).chapterId)
+                                  : "",
+                                ownerDisplayName: f.ownerDisplayName,
+                                description: f.description || "",
+                                province: f.province,
+                                municipality: f.municipality,
+                                publicLocationLabel:
+                                  f.publicLocationLabel || `${f.municipality}, ${f.province}`,
+                                approximateLat:
+                                  f.approximateLat !== null && f.approximateLat !== undefined
+                                    ? String(f.approximateLat)
+                                    : "",
+                                approximateLng:
+                                  f.approximateLng !== null && f.approximateLng !== undefined
+                                    ? String(f.approximateLng)
+                                    : "",
+                                selectedLocationLabel:
+                                  f.publicLocationLabel || `${f.municipality}, ${f.province}`,
+                                categoriesText: cats,
+                                publicContact: f.publicContact || "",
+                                locationConsent: f.locationConsent,
+                                isPublished: f.isPublished,
+                              });
+                              setFarmModalOpen(true);
+                            },
+                          },
+                          {
+                            label: f.isPublished ? "Unpublish" : "Publish",
+                            onClick: async () => {
+                              await fetch("/api/admin/farms", {
+                                method: "PATCH",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ id: f.id, isPublished: !f.isPublished }),
+                              });
+                              loadTabData();
+                            },
+                          },
+                          {
+                            label: "Delete Farm",
+                            tone: "danger",
+                            onClick: () =>
+                              setDeleteTarget({
+                                label: `farm "${f.name}"`,
+                                endpoint: `/api/admin/farms?id=${f.id}`,
+                              }),
+                          },
+                        ]}
+                      />
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="hidden overflow-x-auto rounded-2xl border border-[#172E23]/12 bg-white md:block">
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-[#18382B]/15 bg-[#F7F6F0] text-xs uppercase text-[#738269]">
                     <tr>
@@ -2262,10 +3488,24 @@ export function AdminPortalClient({
             : links;
 
           return (
-            <div className="space-y-6">
-              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div className="space-y-4 md:space-y-6">
+              <MobileSingleRowToolbar
+                searchValue={resourceQuery}
+                onSearchChange={setResourceQuery}
+                searchPlaceholder="Search resources..."
+                searchAriaLabel="Search resources"
+                onCreateClick={() => {
+                  setEditingLinkId(null);
+                  setLinkError("");
+                  setNewLink(EMPTY_LINK);
+                  setLinkModalOpen(true);
+                }}
+                createLabel="Add Resource"
+              />
+
+              <div className="hidden flex-col justify-between gap-3 md:flex sm:flex-row sm:items-center">
                 <div>
-                  <h1 className="text-2xl font-semibold text-[#172E23]">
+                  <h1 className="hidden text-2xl font-semibold text-[#172E23] lg:block">
                     External Resources ({filteredLinks.length})
                   </h1>
                   <p className="mt-1 text-xs text-[#202520]/65">
@@ -2299,7 +3539,76 @@ export function AdminPortalClient({
                 </div>
               </div>
 
-              <div className="overflow-x-auto rounded-2xl border border-[#172E23]/12 bg-white">
+              <div className="divide-y divide-[#172E23]/10 overflow-hidden rounded-2xl border border-[#172E23]/12 bg-white md:hidden">
+                {filteredLinks.length === 0 ? (
+                  <p className="px-4 py-8 text-center text-sm text-[#828D6C]">
+                    No external resources found. Tap + to create one.
+                  </p>
+                ) : (
+                  filteredLinks.map((l) => (
+                    <MobileRecordRow
+                      key={l.id}
+                      title={l.title}
+                      badge={
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            l.isActive
+                              ? "bg-[#DCEB97] text-[#172E23]"
+                              : "bg-[#F5F4EE] text-[#202520]/70"
+                          }`}
+                        >
+                          {l.isActive ? "Published" : "Unpublished"}
+                        </span>
+                      }
+                      meta={`${l.category} · #${l.sortOrder ?? 0}`}
+                      actions={[
+                        {
+                          label: "Edit Resource",
+                          tone: "primary",
+                          onClick: () => {
+                            setEditingLinkId(l.id);
+                            setLinkError("");
+                            setNewLink({
+                              title: l.title,
+                              url: l.url,
+                              description: l.description || "",
+                              category: l.category || (RESOURCE_CATEGORIES[0] as string),
+                              sortOrder: String(l.sortOrder ?? 0),
+                              isActive: l.isActive,
+                            });
+                            setLinkModalOpen(true);
+                          },
+                        },
+                        {
+                          label: l.isActive ? "Unpublish" : "Publish",
+                          onClick: async () => {
+                            await fetch("/api/admin/settings", {
+                              method: "PATCH",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({
+                                id: l.id,
+                                isActive: !l.isActive,
+                              }),
+                            });
+                            loadTabData();
+                          },
+                        },
+                        {
+                          label: "Delete Resource",
+                          tone: "danger",
+                          onClick: () =>
+                            setDeleteTarget({
+                              label: `resource "${l.title}"`,
+                              endpoint: `/api/admin/settings?id=${l.id}`,
+                            }),
+                        },
+                      ]}
+                    />
+                  ))
+                )}
+              </div>
+
+              <div className="hidden overflow-x-auto rounded-2xl border border-[#172E23]/12 bg-white md:block">
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-[#172E23]/12 bg-[#F5F4EE] text-xs uppercase text-[#828D6C]">
                     <tr>
@@ -2473,7 +3782,7 @@ export function AdminPortalClient({
             <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
               <div>
                 <div className="flex items-center gap-2.5">
-                  <h1 className="text-2xl font-semibold text-[#172E23]">Website Settings</h1>
+                  <h1 className="hidden text-2xl font-semibold text-[#172E23] lg:block">Website Settings</h1>
                   {isSettingsDirty && (
                     <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
                       Unsaved changes
@@ -3579,6 +4888,7 @@ export function AdminPortalClient({
                 Interactive Location Picker
               </p>
               <DynamicFarmLocationPicker
+                allowSatellite={admin?.role === "super_admin"}
                 value={{
                   lat: newFarm.approximateLat ? Number(newFarm.approximateLat) : null,
                   lng: newFarm.approximateLng ? Number(newFarm.approximateLng) : null,
@@ -3596,6 +4906,43 @@ export function AdminPortalClient({
               <p className="text-[11px] leading-relaxed text-[#828D6C]">
                 Search a place, click the map, or drag the pin. Exact coordinates remain internal unless Location Consent and Publication are both enabled.
               </p>
+
+              {admin?.role === "super_admin" && (
+                <div className="rounded-2xl border border-[#172E23]/15 bg-[#F5F4EE]/80 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold text-[#172E23]">
+                        Farm Boundary Tracing (Testing Prototype)
+                      </p>
+                      <p className="text-[11px] text-[#738269]">
+                        Super Admin only &middot; Saved as a browser local draft only.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBoundaryDraft(loadFarmBoundaryLocalDraft(editingFarmId));
+                        setBoundaryEditorOpen(true);
+                      }}
+                      className="inline-flex h-9 items-center justify-center rounded-full bg-[#172E23] px-4 text-xs font-semibold text-[#DCEB97] transition hover:bg-[#172E23]/90"
+                    >
+                      Trace Farm Area
+                    </button>
+                  </div>
+                  {boundaryDraft && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
+                      <span className="font-semibold">
+                        Local Draft &mdash; Not Saved to Database:
+                      </span>
+                      <span>
+                        {formatAreaHectares(boundaryDraft.metrics.areaHectares)} (
+                        {formatAreaSqMeters(boundaryDraft.metrics.areaSqMeters)},{" "}
+                        {boundaryDraft.metrics.pointCount} pts)
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </form>
 
@@ -3932,6 +5279,18 @@ export function AdminPortalClient({
             Are you sure you want to delete <span className="font-semibold text-[#172E23]">{deleteTarget?.label}</span>? This action cannot be undone.
           </p>
         </AdminModal>
+
+        {admin?.role === "super_admin" && boundaryEditorOpen && (
+          <DynamicFarmBoundaryEditorModal
+            open={boundaryEditorOpen}
+            onClose={() => setBoundaryEditorOpen(false)}
+            farmId={editingFarmId}
+            farmName={newFarm.name}
+            farmLat={newFarm.approximateLat ? Number(newFarm.approximateLat) : null}
+            farmLng={newFarm.approximateLng ? Number(newFarm.approximateLng) : null}
+            onDraftChange={(draft) => setBoundaryDraft(draft)}
+          />
+        )}
     </>
   );
 }

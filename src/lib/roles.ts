@@ -36,6 +36,14 @@ export function canManageWebsiteSettings(role: string): boolean {
   return role === "super_admin";
 }
 
+export function canManageIdTemplates(role: string): boolean {
+  return role === "super_admin";
+}
+
+export function canDownloadPrintableIds(role: string): boolean {
+  return role === "super_admin" || role === "admin";
+}
+
 export function canManageAdminAccounts(role: string): boolean {
   return role === "super_admin";
 }

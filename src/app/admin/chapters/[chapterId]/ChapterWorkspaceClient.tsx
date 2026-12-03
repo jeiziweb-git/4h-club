@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -23,6 +23,11 @@ import { AdminModal } from "@/components/AdminModal";
 import { AdminOrgChartManager } from "@/components/AdminOrgChartManager";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { MemberAvatar } from "@/components/ui/MemberAvatar";
+import {
+  MobileRecordRow,
+  MobileSingleRowToolbar,
+  type MobileRowActionItem,
+} from "@/components/admin/MobileManagementPrimitives";
 import { UI } from "@/lib/ui";
 
 type WorkspaceTab = "overview" | "members" | "applications" | "org_chart" | "settings";
@@ -198,6 +203,13 @@ export function ChapterWorkspaceClient({
   const [rosterQuery, setRosterQuery] = useState("");
   const [rosterStatus, setRosterStatus] = useState<"active" | "all" | "inactive">("active");
   const [rosterPage, setRosterPage] = useState(1);
+  const [descExpanded, setDescExpanded] = useState(false);
+  const tabNavRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const activeEl = tabNavRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
+    activeEl?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+  }, [tab]);
 
   // Modals
   const [viewMember, setViewMember] = useState<RosterMember | null>(null);
@@ -393,18 +405,24 @@ export function ChapterWorkspaceClient({
   return (
     <div className="space-y-6 text-[#202520]">
       {/* A. Breadcrumb */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs text-[#828D6C]">
-          <Link href="/admin/chapters" className="font-medium text-[#172E23] hover:underline">
+      <div className="flex items-center justify-between gap-2">
+        <nav
+          aria-label="Breadcrumb"
+          className="flex min-w-0 items-center gap-1.5 text-xs text-[#828D6C]"
+        >
+          <Link
+            href="/admin/chapters"
+            className="shrink-0 font-medium text-[#172E23] hover:underline"
+          >
             Chapters
           </Link>
-          <span aria-hidden="true">/</span>
-          <span>{chapter ? chapter.name : `Chapter #${chapterId}`}</span>
+          <span aria-hidden="true" className="shrink-0">/</span>
+          <span className="truncate">{chapter ? chapter.name : `Chapter #${chapterId}`}</span>
         </nav>
 
         <Link
           href="/admin/chapters"
-          className="inline-flex items-center gap-1.5 rounded-full border border-[#172E23]/20 bg-white px-4 py-1.5 text-xs font-medium text-[#172E23] transition-colors hover:bg-[#F5F4EE]"
+          className="hidden items-center gap-1.5 rounded-full border border-[#172E23]/20 bg-white px-4 py-1.5 text-xs font-medium text-[#172E23] transition-colors hover:bg-[#F5F4EE] lg:inline-flex"
         >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
           Back to Chapters
@@ -442,24 +460,24 @@ export function ChapterWorkspaceClient({
             Loading chapter workspace...
           </div>
         ) : data && chapter && stats ? (
-          <div className="space-y-6">
+          <div className="space-y-4 lg:space-y-6">
             {/* B. Chapter Profile Header Card */}
-            <section className="rounded-2xl border border-[#172E23]/12 bg-white p-6">
-              <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-center">
-                <div className="flex items-center gap-5">
+            <section className="rounded-2xl border border-[#172E23]/12 bg-white p-3.5 lg:p-6">
+              <div className="flex flex-col justify-between gap-3.5 sm:flex-row sm:items-center lg:gap-6">
+                <div className="flex items-center gap-3 lg:gap-5">
                   <span
-                    className="inline-flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-[#172E23] text-[#DCEB97]"
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#172E23] text-[#DCEB97] lg:h-20 lg:w-20"
                     aria-hidden="true"
                   >
-                    <Building2 className="h-8 w-8" />
+                    <Building2 className="h-5 w-5 lg:h-8 lg:w-8" />
                   </span>
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h1 className="text-2xl font-semibold text-[#172E23]">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5 lg:gap-2">
+                      <h1 className="text-lg font-semibold leading-snug text-[#172E23] lg:text-2xl">
                         {chapter.name}
                       </h1>
                       <span
-                        className={`rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ${
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize lg:px-2.5 lg:text-xs ${
                           chapter.status === "active"
                             ? "bg-[#DCEB97] text-[#172E23]"
                             : "bg-[#202520]/10 text-[#202520]/75"
@@ -468,46 +486,48 @@ export function ChapterWorkspaceClient({
                         {chapter.status}
                       </span>
                       {chapter.isDemo && (
-                        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900">
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 lg:px-2.5 lg:text-xs">
                           Demo Record
                         </span>
                       )}
                     </div>
-                    <p className="mt-1 text-xs font-medium uppercase tracking-[0.12em] text-[#828D6C]">
+                    <p className="mt-0.5 hidden text-xs font-medium uppercase tracking-[0.12em] text-[#828D6C] lg:block">
                       Chapter Management
                     </p>
-                    <p className="mt-1 text-xs text-[#202520]/70">
+                    <p className="mt-0.5 truncate text-xs text-[#202520]/70 lg:mt-1">
                       {chapter.barangay ? `Brgy. ${chapter.barangay}, ` : ""}
                       {chapter.municipality}, {chapter.province}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex items-center gap-2 lg:flex-wrap lg:gap-2.5">
                   <Link
                     href={`/chapters/${chapter.slug}`}
                     target="_blank"
-                    className={UI.btnSecondary}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#172E23]/20 bg-white px-3.5 text-xs font-semibold text-[#172E23] transition-colors hover:bg-[#F5F4EE] lg:h-11 lg:px-5 lg:text-sm"
                   >
-                    <Eye className="h-4 w-4" aria-hidden="true" />
-                    View Public Chapter
+                    <Eye className="h-3.5 w-3.5 lg:h-4 lg:w-4" aria-hidden="true" />
+                    <span className="lg:hidden">Public Page</span>
+                    <span className="hidden lg:inline">View Public Chapter</span>
                   </Link>
                   <button
                     type="button"
                     onClick={() => setTab("settings")}
-                    className={UI.btnPrimary}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#172E23] px-3.5 text-xs font-semibold text-[#DCEB97] transition-colors hover:bg-[#172E23]/90 lg:h-11 lg:px-5 lg:text-sm"
                   >
-                    <Settings className="h-4 w-4" aria-hidden="true" />
+                    <Settings className="h-3.5 w-3.5 lg:h-4 lg:w-4" aria-hidden="true" />
                     Edit Chapter
                   </button>
                 </div>
               </div>
             </section>
 
-            {/* C. Tab Navigation */}
+            {/* C. Tab Navigation — single-row scrollable on mobile */}
             <nav
+              ref={tabNavRef}
               aria-label="Chapter workspace sections"
-              className="flex flex-wrap gap-2"
+              className="no-scrollbar flex flex-nowrap gap-2 overflow-x-auto pb-1 lg:flex-wrap lg:overflow-visible lg:pb-0"
             >
               {NAV.map((item) => {
                 const active = tab === item.id;
@@ -517,7 +537,9 @@ export function ChapterWorkspaceClient({
                     type="button"
                     onClick={() => setTab(item.id)}
                     aria-current={active ? "page" : undefined}
-                    className={active ? UI.chipActive : UI.chipInactive}
+                    className={`shrink-0 whitespace-nowrap ${
+                      active ? UI.chipActive : UI.chipInactive
+                    }`}
                   >
                     {item.icon}
                     <span>{item.label}</span>
@@ -541,68 +563,100 @@ export function ChapterWorkspaceClient({
             {/* D. Active Tab Content */}
             {/* OVERVIEW TAB */}
             {tab === "overview" && (
-              <div className="space-y-6">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <div className="rounded-2xl border border-[#172E23]/12 bg-white p-5">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-[#828D6C]">
-                      Approved Active Members
+              <div className="space-y-4 lg:space-y-6">
+                <div className="grid grid-cols-3 gap-2 sm:gap-4">
+                  <div className="rounded-2xl border border-[#172E23]/12 bg-white p-3 sm:p-5">
+                    <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-[#828D6C] sm:text-xs">
+                      <span className="sm:hidden">Active</span>
+                      <span className="hidden sm:inline">Approved Active Members</span>
                     </p>
-                    <p className="mt-2 font-mono text-3xl font-semibold text-[#172E23]">
+                    <p className="mt-1 font-mono text-xl font-semibold text-[#172E23] sm:mt-2 sm:text-3xl">
                       {stats.approvedActiveCount}
                     </p>
                   </div>
-                  <div className="rounded-2xl border border-[#172E23]/12 bg-white p-5">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-[#828D6C]">
-                      Pending Applications
+                  <div className="rounded-2xl border border-[#172E23]/12 bg-white p-3 sm:p-5">
+                    <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-[#828D6C] sm:text-xs">
+                      <span className="sm:hidden">Pending</span>
+                      <span className="hidden sm:inline">Pending Applications</span>
                     </p>
-                    <p className="mt-2 font-mono text-3xl font-semibold text-[#172E23]">
+                    <p className="mt-1 font-mono text-xl font-semibold text-[#172E23] sm:mt-2 sm:text-3xl">
                       {stats.pendingApplicationsCount}
                     </p>
                   </div>
-                  <div className="rounded-2xl border border-[#172E23]/12 bg-white p-5">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-[#828D6C]">
-                      Flagged Applications
+                  <div className="rounded-2xl border border-[#172E23]/12 bg-white p-3 sm:p-5">
+                    <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-[#828D6C] sm:text-xs">
+                      <span className="sm:hidden">Flagged</span>
+                      <span className="hidden sm:inline">Flagged Applications</span>
                     </p>
-                    <p className="mt-2 font-mono text-3xl font-semibold text-amber-700">
+                    <p className="mt-1 font-mono text-xl font-semibold text-amber-700 sm:mt-2 sm:text-3xl">
                       {stats.flaggedApplicationsCount}
                     </p>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:gap-6">
                   {/* Chapter Details & 15-Member Formation Reference */}
-                  <div className="space-y-6 lg:col-span-7">
-                    <div className="rounded-2xl border border-[#172E23]/12 bg-white p-6">
-                      <h2 className="text-sm font-semibold text-[#172E23]">
+                  <div className="space-y-4 lg:col-span-7 lg:space-y-6">
+                    <div className="rounded-2xl border border-[#172E23]/12 bg-white p-3.5 lg:p-6">
+                      <h2 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#828D6C] lg:text-sm">
                         Chapter Details
                       </h2>
-                      <dl className="mt-4 grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
+                      <dl className="mt-3 grid grid-cols-2 gap-3 text-xs sm:text-sm lg:mt-4 lg:gap-4">
                         <div>
-                          <dt className="text-xs uppercase tracking-wider text-[#828D6C]">
+                          <dt className="text-[11px] uppercase tracking-wider text-[#828D6C] lg:text-xs">
                             Coordinator
                           </dt>
-                          <dd className="mt-1 font-medium text-[#172E23]">
+                          <dd className="mt-0.5 font-medium text-[#172E23] lg:mt-1">
                             {chapter.coordinatorName || "Not assigned"}
                           </dd>
                         </div>
                         <div>
-                          <dt className="text-xs uppercase tracking-wider text-[#828D6C]">
+                          <dt className="text-[11px] uppercase tracking-wider text-[#828D6C] lg:text-xs">
                             Contact
                           </dt>
-                          <dd className="mt-1 text-[#202520]">
+                          <dd className="mt-0.5 break-words text-[#202520] lg:mt-1">
                             {chapter.contactEmail || chapter.contactPhone || "—"}
                           </dd>
                         </div>
-                        <div className="sm:col-span-2">
-                          <dt className="text-xs uppercase tracking-wider text-[#828D6C]">
+                        <div className="col-span-2">
+                          <dt className="text-[11px] uppercase tracking-wider text-[#828D6C] lg:text-xs">
                             Description
                           </dt>
-                          <dd className="mt-1 text-[#202520]/80">{chapter.description}</dd>
+                          <dd className="mt-0.5 text-[#202520]/80 lg:mt-1">
+                            {chapter.description && chapter.description.length > 160 && !descExpanded ? (
+                              <>
+                                {chapter.description.slice(0, 160)}&hellip;{" "}
+                                <button
+                                  type="button"
+                                  onClick={() => setDescExpanded(true)}
+                                  className="font-semibold text-[#172E23] underline"
+                                >
+                                  Show More
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                {chapter.description}
+                                {chapter.description && chapter.description.length > 160 && (
+                                  <>
+                                    {" "}
+                                    <button
+                                      type="button"
+                                      onClick={() => setDescExpanded(false)}
+                                      className="font-semibold text-[#172E23] underline"
+                                    >
+                                      Show Less
+                                    </button>
+                                  </>
+                                )}
+                              </>
+                            )}
+                          </dd>
                         </div>
                       </dl>
                     </div>
 
-                    <div className="rounded-2xl border border-[#172E23]/12 bg-white p-6">
+                    <div className="rounded-2xl border border-[#172E23]/12 bg-white p-3.5 lg:p-6">
                       <div className="flex items-center justify-between">
                         <h2 className="text-sm font-semibold text-[#172E23]">
                           Club Formation Reference (15 Active Members)
@@ -665,8 +719,48 @@ export function ChapterWorkspaceClient({
 
             {/* MEMBERS TAB */}
             {tab === "members" && (
-              <div className="space-y-5">
-                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+              <div className="space-y-4 md:space-y-5">
+                <MobileSingleRowToolbar
+                  searchValue={rosterQuery}
+                  onSearchChange={(val) => {
+                    setRosterQuery(val);
+                    setRosterPage(1);
+                  }}
+                  searchPlaceholder="Search ID, name, or email..."
+                  searchAriaLabel="Search chapter members"
+                  filterTitle="Filter Chapter Roster"
+                  hasActiveFilters={rosterStatus !== "active"}
+                  filterContent={
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-[#172E23]">
+                        Roster Status
+                      </label>
+                      <CustomSelect
+                        aria-label="Filter roster status"
+                        value={rosterStatus}
+                        onValueChange={(val) => {
+                          setRosterStatus(val as "active" | "all" | "inactive");
+                          setRosterPage(1);
+                        }}
+                        options={[
+                          { value: "active", label: "Active Approved" },
+                          { value: "all", label: "All Assigned" },
+                          { value: "inactive", label: "Revoked / Archived" },
+                        ]}
+                        className="w-full"
+                      />
+                    </div>
+                  }
+                  onCreateClick={() => {
+                    setModalError("");
+                    setAssignReason("");
+                    setMemberSearchQuery("");
+                    setAssignModalOpen(true);
+                  }}
+                  createLabel="Assign Existing Member"
+                />
+
+                <div className="hidden flex-col justify-between gap-3 md:flex sm:flex-row sm:items-center">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <div className="relative">
                       <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-[#828D6C]" />
@@ -712,7 +806,94 @@ export function ChapterWorkspaceClient({
                   </button>
                 </div>
 
-                <div className="overflow-x-auto rounded-2xl border border-[#172E23]/12 bg-white">
+                {/* Mobile Compact Chapter Roster */}
+                <div className="divide-y divide-[#172E23]/10 overflow-hidden rounded-2xl border border-[#172E23]/12 bg-white md:hidden">
+                  {data.roster.items.length === 0 ? (
+                    <p className="px-4 py-8 text-center text-sm text-[#828D6C]">
+                      No approved members assigned to this chapter yet.
+                    </p>
+                  ) : (
+                    data.roster.items.map((m) => {
+                      const actions: MobileRowActionItem[] = [
+                        {
+                          label: "Quick View Details",
+                          tone: "primary",
+                          onClick: () => setViewMember(m),
+                        },
+                        {
+                          label: "Open Member Profile",
+                          onClick: () => router.push(`/admin/members/${m.id}`),
+                        },
+                      ];
+                      if (!m.isRevoked && !m.isArchived) {
+                        actions.push(
+                          {
+                            label: "Transfer to Chapter",
+                            onClick: () => {
+                              setModalError("");
+                              setTransferToChapterId("");
+                              setTransferReason("");
+                              setTransferTarget(m);
+                            },
+                          },
+                          {
+                            label: "Remove from Chapter",
+                            tone: "danger",
+                            onClick: () => {
+                              setModalError("");
+                              setRemoveReason("");
+                              setRemoveTarget(m);
+                            },
+                          }
+                        );
+                      }
+
+                      return (
+                        <MobileRecordRow
+                          key={m.id}
+                          leading={
+                            <MemberAvatar
+                              src={(m as { profilePhotoUrl?: string | null }).profilePhotoUrl}
+                              name={m.fullName}
+                              size="sm"
+                            />
+                          }
+                          title={
+                            <Link
+                              href={`/admin/members/${m.id}`}
+                              className="hover:underline"
+                            >
+                              {m.fullName}
+                            </Link>
+                          }
+                          badge={
+                            <span
+                              className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium capitalize ${
+                                m.isRevoked
+                                  ? "bg-red-100 text-red-800"
+                                  : m.isArchived
+                                    ? "bg-[#202520]/10 text-[#202520]"
+                                    : "bg-[#DCEB97] text-[#172E23]"
+                              }`}
+                            >
+                              {m.isRevoked
+                                ? "Revoked"
+                                : m.isArchived
+                                  ? "Archived"
+                                  : m.approvalStatus}
+                            </span>
+                          }
+                          meta={`${m.membershipNumber || "—"} · Joined ${new Date(
+                            m.joinedChapterAt
+                          ).toLocaleDateString()}`}
+                          actions={actions}
+                        />
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="hidden overflow-x-auto rounded-2xl border border-[#172E23]/12 bg-white md:block">
                   <table className="w-full text-left text-sm">
                     <thead className="border-b border-[#18382B]/15 bg-[#F7F6F0] text-xs uppercase text-[#738269]">
                       <tr>
@@ -859,7 +1040,75 @@ export function ChapterWorkspaceClient({
 
             {/* APPLICATIONS TAB */}
             {tab === "applications" && (
-              <div className="overflow-x-auto rounded-2xl border border-[#172E23]/12 bg-white">
+              <>
+                <div className="divide-y divide-[#172E23]/10 overflow-hidden rounded-2xl border border-[#172E23]/12 bg-white md:hidden">
+                  {data.applications.length === 0 ? (
+                    <p className="px-4 py-8 text-center text-sm text-[#828D6C]">
+                      No pending or declined applications for this chapter.
+                    </p>
+                  ) : (
+                    data.applications.map((app) => {
+                      const actions: MobileRowActionItem[] = [];
+                      if (app.pendingFlag) {
+                        actions.push({
+                          label: "Review Duplicate",
+                          tone: "primary",
+                          onClick: () => {
+                            setModalError("");
+                            setReviewApp(app);
+                          },
+                        });
+                      } else if (app.approvalStatus === "pending") {
+                        actions.push(
+                          {
+                            label: "Approve Application",
+                            tone: "primary",
+                            disabled: actionLoading,
+                            onClick: () =>
+                              void runChapterAction(
+                                { action: "approve_application", memberId: app.id },
+                                `Approved ${app.fullName} and issued official Membership ID.`
+                              ),
+                          },
+                          {
+                            label: "Decline Application",
+                            tone: "danger",
+                            disabled: actionLoading,
+                            onClick: () =>
+                              void runChapterAction(
+                                { action: "decline_application", memberId: app.id },
+                                `Declined application for ${app.fullName}.`
+                              ),
+                          }
+                        );
+                      }
+
+                      return (
+                        <MobileRecordRow
+                          key={app.id}
+                          title={app.fullName}
+                          badge={
+                            <span
+                              className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium capitalize ${
+                                app.pendingFlag
+                                  ? "bg-amber-100 text-amber-900"
+                                  : "bg-[#F5F4EE] text-[#172E23]"
+                              }`}
+                            >
+                              {app.pendingFlag ? "Duplicate" : app.approvalStatus}
+                            </span>
+                          }
+                          meta={`${app.email} · ${new Date(
+                            app.createdAt
+                          ).toLocaleDateString()}`}
+                          actions={actions}
+                        />
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="hidden overflow-x-auto rounded-2xl border border-[#172E23]/12 bg-white md:block">
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-[#18382B]/15 bg-[#F7F6F0] text-xs uppercase text-[#738269]">
                     <tr>
@@ -959,6 +1208,7 @@ export function ChapterWorkspaceClient({
                   </tbody>
                 </table>
               </div>
+              </>
             )}
 
             {/* ORG CHART TAB */}

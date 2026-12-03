@@ -160,7 +160,7 @@ export function AdminOverviewDashboard({
       <div className="space-y-6">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div>
-            <h1 className="text-2xl font-semibold text-[#172E23]">Operations Overview</h1>
+            <h1 className="hidden text-2xl font-semibold text-[#172E23] lg:block">Operations Overview</h1>
             <p className="mt-1 text-sm text-[#202520]/70">
               Monitor memberships, organizational activities, and platform operations.
             </p>
@@ -249,7 +249,7 @@ export function AdminOverviewDashboard({
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#828D6C]">
             4-H Operations Command Center
           </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[#172E23] sm:text-3xl">
+          <h1 className="mt-1 hidden text-2xl font-semibold tracking-tight text-[#172E23] sm:text-3xl lg:block">
             Operations Overview
           </h1>
           <p className="mt-1 text-sm text-[#202520]/70">

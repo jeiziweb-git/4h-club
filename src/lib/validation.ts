@@ -72,8 +72,32 @@ export function calculateAgeFromBirthDate(
   return age;
 }
 
-export const membershipBaseSchema = z.object({
-  fullName: z.string().trim().min(3, "Full name must be at least 3 characters").max(120),
+export const SEX_ASSIGNED_AT_BIRTH_OPTIONS = [
+  "Female",
+  "Male",
+  "Prefer not to disclose",
+] as const;
+
+export function buildFullName(
+  firstName?: string | null,
+  middleName?: string | null,
+  lastName?: string | null,
+  fallbackFullName?: string | null
+): string {
+  const parts = [firstName, middleName, lastName]
+    .map((p) => (p ?? "").trim())
+    .filter(Boolean);
+  if (parts.length > 0) {
+    return parts.join(" ");
+  }
+  return (fallbackFullName ?? "").trim();
+}
+
+export const membershipBaseObjectSchema = z.object({
+  fullName: z.string().trim().max(120).optional().default(""),
+  firstName: z.string().trim().max(60).optional().nullable(),
+  middleName: z.string().trim().max(60).optional().nullable(),
+  lastName: z.string().trim().max(60).optional().nullable(),
   email: z.string().trim().email("Please enter a valid email address").max(160),
   contactNumber: z
     .string()
@@ -83,30 +107,77 @@ export const membershipBaseSchema = z.object({
   province: z.string().trim().min(2, "Province is required").max(80),
   municipality: z.string().trim().min(2, "City or municipality is required").max(80),
   barangay: z.string().trim().min(1, "Barangay is required").max(80),
+  provinceCode: z.string().trim().max(20).optional().nullable(),
+  cityCode: z.string().trim().max(20).optional().nullable(),
+  barangayCode: z.string().trim().max(20).optional().nullable(),
+  addressDetails: z.string().trim().max(80).optional().nullable(),
+  manualAddressFallback: z.boolean().optional().default(false),
   chapterId: z.number().int().positive().nullable().optional(),
   chapterAffiliationText: z.string().trim().max(120).optional().default(""),
   birthDate: z
     .string()
     .trim()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Birth date must be in YYYY-MM-DD format"),
+  sexAssignedAtBirth: z.string().trim().max(40).optional().nullable(),
   interestArea: z.string().trim().min(2, "Select a primary interest area").max(100),
   eligibilityConfirmed: z.boolean().optional().default(false),
   guardianName: z.string().trim().max(120).optional().nullable(),
   guardianContact: z.string().trim().max(30).optional().nullable(),
   guardianConsent: z.boolean().optional().default(false),
+  emergencyContactName: z.string().trim().max(120).optional().nullable(),
+  emergencyContactNumber: z.string().trim().max(30).optional().nullable(),
+  emergencyContactAddress: z.string().trim().max(240).optional().nullable(),
+  publicDirectoryConsent: z.boolean().optional().default(false),
 });
 
-export const membershipRegistrationSchema = membershipBaseSchema
+export const membershipBaseSchema = membershipBaseObjectSchema
+  .transform((data) => ({
+    ...data,
+    fullName: buildFullName(data.firstName, data.middleName, data.lastName, data.fullName),
+  }))
+  .refine((data) => data.fullName.length >= 3, {
+    message: "Full name (or First and Last Name) must be at least 3 characters",
+    path: ["firstName"],
+  });
+
+export const membershipRegistrationSchema = membershipBaseObjectSchema
   .extend({
+    emergencyContactName: z
+      .string()
+      .trim()
+      .min(2, "Emergency contact full name is required")
+      .max(120),
+    emergencyContactNumber: z
+      .string()
+      .trim()
+      .min(7, "Please enter a valid emergency contact number")
+      .max(30),
+    emergencyContactAddress: z
+      .string()
+      .trim()
+      .min(5, "Emergency contact address is required")
+      .max(240),
     eligibilityConfirmed: z.literal(true, {
       error: "Please confirm that you meet the 4-H Club membership eligibility requirements.",
     }),
     privacyConsent: z.literal(true, {
-      error: "You must agree to the privacy consent policy to register.",
+      error: "You must agree to the Membership Terms & Conditions and Privacy Notice to register.",
     }),
+    termsVersion: z.string().trim().max(40).optional(),
     website: z.string().max(0).optional(), // Honeypot field
   })
+  .transform((data) => ({
+    ...data,
+    fullName: buildFullName(data.firstName, data.middleName, data.lastName, data.fullName),
+  }))
   .superRefine((data, ctx) => {
+    if (data.fullName.length < 3) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["firstName"],
+        message: "Full name (or First and Last Name) must be at least 3 characters",
+      });
+    }
     const age = calculateAgeFromBirthDate(data.birthDate);
     if (age === null || age < 12 || age > 30) {
       ctx.addIssue({
@@ -134,10 +205,56 @@ export const membershipRegistrationSchema = membershipBaseSchema
     }
   });
 
-export const adminCreateMemberSchema = membershipBaseSchema.extend({
-  approvalStatus: z.enum(["pending", "approved", "declined"]).default("pending"),
-  adminNotes: z.string().trim().max(500).optional().default(""),
-});
+export const adminCreateMemberSchema = membershipBaseObjectSchema
+  .extend({
+    approvalStatus: z.enum(["pending", "approved", "declined"]).default("pending"),
+    adminNotes: z.string().trim().max(500).optional().default(""),
+  })
+  .transform((data) => ({
+    ...data,
+    fullName: buildFullName(data.firstName, data.middleName, data.lastName, data.fullName),
+  }))
+  .refine((data) => data.fullName.length >= 3, {
+    message: "Full name (or First and Last Name) must be at least 3 characters",
+    path: ["firstName"],
+  });
+
+export const adminUpdateMemberDetailsSchema = z
+  .object({
+    firstName: z.string().trim().max(60).optional().nullable(),
+    middleName: z.string().trim().max(60).optional().nullable(),
+    lastName: z.string().trim().max(60).optional().nullable(),
+    fullName: z.string().trim().max(120).optional().default(""),
+    email: z.string().trim().email("Please enter a valid email address").max(160),
+    contactNumber: z.string().trim().min(7, "Please enter a valid contact number").max(30),
+    province: z.string().trim().min(2, "Province is required").max(80),
+    municipality: z.string().trim().min(2, "City or municipality is required").max(80),
+    barangay: z.string().trim().min(1, "Barangay is required").max(80),
+    provinceCode: z.string().trim().max(20).optional().nullable(),
+    cityCode: z.string().trim().max(20).optional().nullable(),
+    barangayCode: z.string().trim().max(20).optional().nullable(),
+    addressDetails: z.string().trim().max(80).optional().nullable(),
+    manualAddressFallback: z.boolean().optional().default(false),
+    birthDate: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Birth date must be in YYYY-MM-DD format"),
+    sexAssignedAtBirth: z.string().trim().max(40).optional().nullable(),
+    interestArea: z.string().trim().min(2, "Select a primary interest area").max(100),
+    guardianName: z.string().trim().max(120).optional().nullable(),
+    guardianContact: z.string().trim().max(30).optional().nullable(),
+    emergencyContactName: z.string().trim().max(120).optional().nullable(),
+    emergencyContactNumber: z.string().trim().max(30).optional().nullable(),
+    emergencyContactAddress: z.string().trim().max(240).optional().nullable(),
+  })
+  .transform((data) => ({
+    ...data,
+    fullName: buildFullName(data.firstName, data.middleName, data.lastName, data.fullName),
+  }))
+  .refine((data) => data.fullName.length >= 3, {
+    message: "Member name must be at least 3 characters",
+    path: ["fullName"],
+  });
 
 export const MEMBERSHIP_NUMBER_REGEX = /^4H-(?:\d{11}|\d{4}-\d{6})$/;
 

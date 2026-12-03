@@ -3,6 +3,14 @@ import { eq } from "drizzle-orm";
 import QRCode from "qrcode";
 import { getDb } from "@/db";
 import { clearMemberIdSessionCookie, getMemberIdSession } from "@/lib/auth";
+import { getActiveIdTemplate } from "@/lib/id-template-server";
+import { mediaUrlForKey } from "@/lib/media-storage";
+import {
+  formatIdCardDate,
+  formatMemberAddress,
+  resolveMemberIdNameParts,
+} from "@/lib/member-id-fields";
+import { calculateAgeFromBirthDate } from "@/lib/validation";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -99,18 +107,59 @@ export async function GET(request: Request) {
     color: { dark: "#18382B", light: "#FFFFFF" },
   });
 
+  const activeTemplate = await getActiveIdTemplate();
+  const nameParts = resolveMemberIdNameParts(member);
+  const age = calculateAgeFromBirthDate(member.birthDate);
+  const isAdult = age !== null && age >= 18;
+
   return NextResponse.json({
     membershipNumber: member.membershipNumber,
     fullName: member.fullName,
+    lastName: nameParts.lastName,
+    firstName: nameParts.firstName,
+    middleName: nameParts.middleName,
+    birthDate: formatIdCardDate(member.birthDate),
+    address: formatMemberAddress({
+      barangay: member.barangay,
+      municipality: member.municipality,
+      province: member.province,
+    }),
+    sexAssignedAtBirth: member.sexAssignedAtBirth ?? null,
+    contactNumber: member.contactNumber,
     province: member.province,
     municipality: member.municipality,
     chapterName,
+    dateIssued: formatIdCardDate(member.approvedAt ?? member.createdAt),
     interestArea: member.interestArea,
     registrationStatus: member.registrationStatus,
     verificationStatus: member.verificationStatus,
     approvalStatus: member.approvalStatus,
     createdAt: member.createdAt,
+    profilePhotoUrl: mediaUrlForKey(member.profileImageKey),
+    pendingPhotoUrl: mediaUrlForKey(member.pendingProfileImageKey),
+    photoReviewStatus: member.photoReviewStatus,
+    photoReviewNotes: member.photoReviewNotes,
+    photoSubmittedAt: member.photoSubmittedAt,
+    isAdult,
+    publicDirectoryConsent: member.publicDirectoryConsent,
+    publicDirectorySlug:
+      isAdult &&
+      member.publicDirectoryConsent &&
+      !member.publicDirectoryWithdrawnAt &&
+      !member.publicDirectorySuppressed
+        ? member.publicDirectorySlug
+        : null,
+    publicDirectorySuppressed: member.publicDirectorySuppressed,
+    publicDirectoryConsentAt: member.publicDirectoryConsentAt,
+    publicDirectoryConsentSource: member.publicDirectoryConsentSource ?? null,
+    publicDirectoryWithdrawnAt: member.publicDirectoryWithdrawnAt,
+    publicDirectoryUpdatedAt: member.publicDirectoryUpdatedAt,
+    termsVersion: member.termsVersion ?? null,
+    emergencyContactName: member.emergencyContactName ?? null,
+    emergencyContactNumber: member.emergencyContactNumber ?? null,
+    emergencyContactAddress: member.emergencyContactAddress ?? null,
     qrDataUrl,
+    activeTemplate,
   });
 }
 

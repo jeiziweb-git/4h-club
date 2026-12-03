@@ -17,6 +17,7 @@ const MOBILE_NAV_LINKS = [
   { href: "/organization", label: "Organizational Chart" },
   { href: "/farms", label: "Farm Directory" },
   { href: "/resources", label: "Resources" },
+  { href: "/members", label: "Member Directory" },
   { href: "/membership/digital-id", label: "Digital ID" },
   { href: "/contact", label: "Contact" },
 ] as const;
@@ -270,6 +271,16 @@ export function SiteHeader({ orgName = "4-H Club Calapan City Federation" }: { o
                     OTP credential lookup
                   </span>
                 </Link>
+                <Link
+                  href="/members"
+                  onClick={() => setOpenMenu(null)}
+                  className="block rounded-xl px-3.5 py-2.5 text-sm font-medium text-[#172E23] hover:bg-[#F5F4EE]"
+                >
+                  Member Directory
+                  <span className="block text-[11px] font-normal text-[#202520]/60">
+                    Publicly listed members
+                  </span>
+                </Link>
               </div>
             )}
           </div>
@@ -308,7 +319,10 @@ export function SiteHeader({ orgName = "4-H Club Calapan City Federation" }: { o
           <button
             ref={menuButtonRef}
             type="button"
-            onClick={() => setMobileOpen((prev) => !prev)}
+            onClick={() => {
+              setSearchOpen(false);
+              setMobileOpen((prev) => !prev);
+            }}
             aria-expanded={mobileOpen}
             aria-controls="mobile-fullscreen-nav"
             aria-label={mobileOpen ? "Close menu" : "Open menu"}
@@ -428,7 +442,11 @@ export function SiteHeader({ orgName = "4-H Club Calapan City Federation" }: { o
           document.body
         )}
 
-      <GlobalSearchOverlay open={searchOpen} onClose={() => setSearchOpen(false)} />
+      <GlobalSearchOverlay
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        shortOrgName={shortOrgName}
+      />
     </div>
   );
 }

@@ -1,11 +1,17 @@
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { requireAdminSession } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { mediaUrlForKey } from "@/lib/media-storage";
-import { calculateAgeFromBirthDate } from "@/lib/validation";
+import { generateUniqueOpaqueDirectorySlug } from "@/lib/public-member-directory";
+import { hasDocumentedDirectoryConsentEvidence } from "@/lib/public-directory-eligibility";
+import {
+  adminUpdateMemberDetailsSchema,
+  calculateAgeFromBirthDate,
+} from "@/lib/validation";
+import { resolveAndValidatePsgcAddress } from "@/lib/psgc";
 
 const VALID_RELATIONSHIPS = new Set(["owner", "steward", "member_affiliated"]);
 
@@ -39,6 +45,7 @@ export async function GET(
       linkedFarms,
       membershipRecords,
       allFarms,
+      consentHistory,
     ] = await Promise.all([
       member.chapterId
         ? db
@@ -102,6 +109,8 @@ export async function GET(
           linkId: schema.farmMemberLinks.id,
           relationshipType: schema.farmMemberLinks.relationshipType,
           isPrimary: schema.farmMemberLinks.isPrimary,
+          isVerified: schema.farmMemberLinks.isVerified,
+          publicConsent: schema.farmMemberLinks.publicConsent,
           notes: schema.farmMemberLinks.notes,
           farmId: schema.farms.id,
           slug: schema.farms.slug,
@@ -132,6 +141,33 @@ export async function GET(
         })
         .from(schema.farms)
         .orderBy(asc(schema.farms.name)),
+      db
+        .select({
+          id: schema.auditLogs.id,
+          actorType: schema.auditLogs.actorType,
+          actorId: schema.auditLogs.actorId,
+          action: schema.auditLogs.action,
+          details: schema.auditLogs.details,
+          createdAt: schema.auditLogs.createdAt,
+        })
+        .from(schema.auditLogs)
+        .where(
+          and(
+            eq(schema.auditLogs.entityType, "member"),
+            eq(schema.auditLogs.entityId, String(memberId)),
+            inArray(schema.auditLogs.action, [
+              "membership.registered",
+              "membership.flagged_duplicate",
+              "member.directory_consent_enabled",
+              "member.directory_consent_withdrawn",
+              "member.directory_consent_recorded_by_admin",
+              "member.directory_listing_activated",
+              "member.directory_suppression_updated",
+            ])
+          )
+        )
+        .orderBy(desc(schema.auditLogs.createdAt))
+        .limit(20),
     ]);
 
     const age = calculateAgeFromBirthDate(member.birthDate);
@@ -141,6 +177,7 @@ export async function GET(
       member: {
         ...member,
         profilePhotoUrl: mediaUrlForKey(member.profileImageKey),
+        pendingPhotoUrl: mediaUrlForKey(member.pendingProfileImageKey),
         age,
         isMinor,
         chapter: chapterRows[0] ?? null,
@@ -150,6 +187,7 @@ export async function GET(
       farms: linkedFarms,
       membershipRecords,
       allFarms,
+      consentHistory,
     });
   } catch (err) {
     if (err instanceof Error && err.message === "UNAUTHORIZED") {
@@ -173,11 +211,28 @@ export async function PATCH(
     }
 
     const body = (await request.json()) as {
-      action?: "update_photo_consent" | "link_farm" | "unlink_farm";
+      action?:
+        | "update_photo_consent"
+        | "update_details"
+        | "update_directory_suppression"
+        | "record_directory_consent"
+        | "activate_directory_listing"
+        | "update_farm_link_visibility"
+        | "link_farm"
+        | "unlink_farm";
+      basis?: string;
+      confirmPostWithdrawal?: boolean;
       photoPublicConsent?: boolean;
+      suppressed?: boolean;
+      unsuppress?: boolean;
+      enableListing?: boolean;
+      linkId?: number;
+      isVerified?: boolean;
+      publicConsent?: boolean;
       farmId?: number;
       relationshipType?: string;
       notes?: string;
+      [key: string]: unknown;
     };
 
     const db = await getDb();
@@ -218,6 +273,298 @@ export async function PATCH(
       revalidatePath("/organization");
       revalidatePath("/api/org-chart");
       return NextResponse.json({ photoPublicConsent: nextConsent });
+    }
+
+    if (body.action === "update_details") {
+      if (admin.role !== "super_admin" && admin.role !== "admin") {
+        return NextResponse.json(
+          { error: "Only Super Admin or Admin can edit member profile details." },
+          { status: 403 }
+        );
+      }
+
+      const parsed = adminUpdateMemberDetailsSchema.safeParse(body);
+      if (!parsed.success) {
+        return NextResponse.json(
+          { error: parsed.error.issues[0]?.message || "Invalid member details." },
+          { status: 400 }
+        );
+      }
+
+      const addressCheck = await resolveAndValidatePsgcAddress(parsed.data);
+      if (!addressCheck.ok) {
+        return NextResponse.json({ error: addressCheck.error }, { status: 400 });
+      }
+
+      const [updated] = await db
+        .update(schema.members)
+        .set({
+          firstName: parsed.data.firstName?.trim() || null,
+          middleName: parsed.data.middleName?.trim() || null,
+          lastName: parsed.data.lastName?.trim() || null,
+          fullName: parsed.data.fullName,
+          email: parsed.data.email.toLowerCase(),
+          contactNumber: parsed.data.contactNumber,
+          province: addressCheck.province,
+          municipality: addressCheck.municipality,
+          barangay: addressCheck.barangay,
+          birthDate: parsed.data.birthDate,
+          sexAssignedAtBirth: parsed.data.sexAssignedAtBirth?.trim() || null,
+          interestArea: parsed.data.interestArea,
+          guardianName: parsed.data.guardianName?.trim() || null,
+          guardianContact: parsed.data.guardianContact?.trim() || null,
+          emergencyContactName: parsed.data.emergencyContactName?.trim() || null,
+          emergencyContactNumber: parsed.data.emergencyContactNumber?.trim() || null,
+          emergencyContactAddress: parsed.data.emergencyContactAddress?.trim() || null,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.members.id, memberId))
+        .returning();
+
+      await recordAuditLog({
+        actorType: "admin",
+        actorId: admin.adminId,
+        action: "member.details_updated",
+        entityType: "member",
+        entityId: memberId,
+      });
+
+      return NextResponse.json({ member: updated });
+    }
+
+    if (body.action === "update_directory_suppression") {
+      if (admin.role !== "super_admin" && admin.role !== "admin") {
+        return NextResponse.json(
+          { error: "Only Super Admin or Admin can manage directory suppression." },
+          { status: 403 }
+        );
+      }
+      const nextSuppressed = Boolean(body.suppressed);
+      const now = new Date();
+      await db
+        .update(schema.members)
+        .set({
+          publicDirectorySuppressed: nextSuppressed,
+          publicDirectoryUpdatedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(schema.members.id, memberId));
+
+      await recordAuditLog({
+        actorType: "admin",
+        actorId: admin.adminId,
+        action: "member.directory_suppression_updated",
+        entityType: "member",
+        entityId: memberId,
+        details: { suppressed: nextSuppressed },
+      });
+
+      revalidatePath("/members");
+      if (member.publicDirectorySlug) {
+        revalidatePath(`/members/${member.publicDirectorySlug}`);
+      }
+      return NextResponse.json({
+        publicDirectorySuppressed: nextSuppressed,
+        publicDirectoryUpdatedAt: now.toISOString(),
+      });
+    }
+
+    if (body.action === "record_directory_consent") {
+      if (admin.role !== "super_admin") {
+        return NextResponse.json(
+          { error: "Only a Super Admin can record documented directory consent." },
+          { status: 403 }
+        );
+      }
+
+      if (member.approvalStatus !== "approved" || member.isRevoked || member.isArchived) {
+        return NextResponse.json(
+          { error: "Only active, approved members can have public directory consent recorded." },
+          { status: 400 }
+        );
+      }
+
+      const age = calculateAgeFromBirthDate(member.birthDate);
+      if (age === null || age < 18) {
+        return NextResponse.json(
+          { error: "Members under 18 years old cannot be listed in the public Member Directory." },
+          { status: 400 }
+        );
+      }
+
+      const basis = typeof body.basis === "string" ? body.basis.trim() : "";
+      if (basis.length < 10 || basis.length > 300) {
+        return NextResponse.json(
+          { error: "Please provide the documented authorization basis (10 to 300 characters)." },
+          { status: 400 }
+        );
+      }
+
+      if (member.publicDirectoryWithdrawnAt !== null && body.confirmPostWithdrawal !== true) {
+        return NextResponse.json(
+          {
+            error:
+              "This member previously withdrew public directory consent. Confirm new documented authorization before recording consent.",
+          },
+          { status: 400 }
+        );
+      }
+
+      const now = new Date();
+      const slug =
+        member.publicDirectorySlug || (await generateUniqueOpaqueDirectorySlug(db));
+
+      await db
+        .update(schema.members)
+        .set({
+          publicDirectorySlug: slug,
+          publicDirectoryConsent: true,
+          publicDirectoryConsentAt: now,
+          publicDirectoryWithdrawnAt: null,
+          ...(body.enableListing === true ? { publicDirectorySuppressed: false } : {}),
+          publicDirectoryUpdatedAt: now,
+          publicDirectoryConsentSource: "admin_recorded",
+          publicDirectoryConsentBasis: basis,
+          publicDirectoryRecordedByAdminId: admin.adminId,
+          updatedAt: now,
+        })
+        .where(eq(schema.members.id, memberId));
+
+      await recordAuditLog({
+        actorType: "admin",
+        actorId: admin.adminId,
+        action: "member.directory_consent_recorded_by_admin",
+        entityType: "member",
+        entityId: memberId,
+        details: {
+          basis,
+          recordedByAdminName: admin.name,
+          hadPriorWithdrawal: member.publicDirectoryWithdrawnAt !== null,
+        },
+      });
+
+      revalidatePath("/members");
+      revalidatePath(`/members/${slug}`);
+
+      return NextResponse.json({
+        publicDirectoryConsent: true,
+        publicDirectoryConsentSource: "admin_recorded",
+        publicDirectoryConsentAt: now.toISOString(),
+        publicDirectorySlug: slug,
+      });
+    }
+
+    if (body.action === "activate_directory_listing") {
+      if (admin.role !== "super_admin") {
+        return NextResponse.json(
+          { error: "Only a Super Admin can activate a public directory listing." },
+          { status: 403 }
+        );
+      }
+
+      if (member.approvalStatus !== "approved" || member.isRevoked || member.isArchived) {
+        return NextResponse.json(
+          { error: "Only active, approved members can be listed in the Public Member Directory." },
+          { status: 400 }
+        );
+      }
+
+      const age = calculateAgeFromBirthDate(member.birthDate);
+      if (age === null || age < 18) {
+        return NextResponse.json(
+          { error: "Members under 18 years old cannot be listed in the Public Member Directory." },
+          { status: 400 }
+        );
+      }
+
+      if (member.publicDirectorySuppressed && body.unsuppress !== true) {
+        return NextResponse.json(
+          { error: "This member's public listing is currently suppressed by an administrator." },
+          { status: 400 }
+        );
+      }
+
+      if (member.publicDirectoryWithdrawnAt !== null) {
+        return NextResponse.json(
+          {
+            error:
+              "This member withdrew public directory consent. Record new documented authorization first.",
+          },
+          { status: 400 }
+        );
+      }
+
+      if (!hasDocumentedDirectoryConsentEvidence(member)) {
+        return NextResponse.json(
+          {
+            error:
+              "Existing consent is missing documented source or date. Use 'Record Documented Consent' to document actual authorization first.",
+          },
+          { status: 400 }
+        );
+      }
+
+      const now = new Date();
+      const slug =
+        member.publicDirectorySlug || (await generateUniqueOpaqueDirectorySlug(db));
+
+      await db
+        .update(schema.members)
+        .set({
+          publicDirectorySlug: slug,
+          ...(body.unsuppress === true ? { publicDirectorySuppressed: false } : {}),
+          publicDirectoryUpdatedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(schema.members.id, memberId));
+
+      await recordAuditLog({
+        actorType: "admin",
+        actorId: admin.adminId,
+        action: "member.directory_listing_activated",
+        entityType: "member",
+        entityId: memberId,
+        details: {
+          activatedByAdminName: admin.name,
+          consentSource: member.publicDirectoryConsentSource ?? null,
+        },
+      });
+
+      revalidatePath("/members");
+      revalidatePath(`/members/${slug}`);
+
+      return NextResponse.json({
+        publicDirectorySlug: slug,
+        publicDirectoryUpdatedAt: now.toISOString(),
+      });
+    }
+
+    if (body.action === "update_farm_link_visibility") {
+      if (admin.role !== "super_admin" && admin.role !== "admin") {
+        return NextResponse.json(
+          { error: "Only Super Admin or Admin can update farm affiliation visibility." },
+          { status: 403 }
+        );
+      }
+      const linkId = Number(body.linkId);
+      if (!Number.isInteger(linkId) || linkId <= 0) {
+        return NextResponse.json({ error: "Valid farm link ID is required." }, { status: 400 });
+      }
+      await db
+        .update(schema.farmMemberLinks)
+        .set({
+          ...(body.isVerified !== undefined ? { isVerified: Boolean(body.isVerified) } : {}),
+          ...(body.publicConsent !== undefined
+            ? { publicConsent: Boolean(body.publicConsent) }
+            : {}),
+        })
+        .where(
+          and(
+            eq(schema.farmMemberLinks.id, linkId),
+            eq(schema.farmMemberLinks.memberId, memberId)
+          )
+        );
+      return NextResponse.json({ ok: true });
     }
 
     if (body.action === "link_farm") {

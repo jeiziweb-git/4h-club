@@ -126,7 +126,7 @@ export function AdminAccountsClient({
         <p className="text-xs font-semibold tracking-wider text-[#828D6C] uppercase">
           Super Admin Security
         </p>
-        <h1 className="mt-1 text-2xl font-semibold text-[#172E23] sm:text-3xl">
+        <h1 className="mt-1 hidden text-2xl font-semibold text-[#172E23] sm:text-3xl lg:block">
           Administrator Accounts
         </h1>
         <p className="mt-1 text-sm text-[#202520]/70">

@@ -3,7 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { Loader2, MapPin, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { Layers, Loader2, MapPin, RotateCcw, Search, Trash2, X } from "lucide-react";
+import {
+  getSatelliteTileConfig,
+  STREET_TILE_CONFIG,
+  type MapLayerMode,
+} from "@/lib/farm-map-layers";
 
 export interface FarmLocationValue {
   lat: number | null;
@@ -17,6 +22,7 @@ export interface FarmLocationPickerProps {
   initialCenter?: [number, number];
   initialZoom?: number;
   disabled?: boolean;
+  allowSatellite?: boolean;
   className?: string;
 }
 
@@ -73,10 +79,12 @@ export function FarmLocationPicker({
   initialCenter = DEFAULT_CENTER,
   initialZoom = DEFAULT_ZOOM,
   disabled = false,
+  allowSatellite = false,
   className = "",
 }: FarmLocationPickerProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
   const onChangeRef = useRef(onChange);
   const valueRef = useRef(value);
@@ -100,6 +108,9 @@ export function FarmLocationPicker({
   const [suggestions, setSuggestions] = useState<GeocoderSuggestion[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(-1);
+  const [layerMode, setLayerMode] = useState<MapLayerMode>("street");
+  const [satelliteUnavailable, setSatelliteUnavailable] = useState(false);
+  const satelliteConfig = getSatelliteTileConfig();
 
   const hasCoords =
     typeof value.lat === "number" &&
@@ -125,9 +136,9 @@ export function FarmLocationPicker({
       zoomControl: true,
     });
 
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "&copy; OpenStreetMap contributors",
-      maxZoom: 19,
+    tileLayerRef.current = L.tileLayer(STREET_TILE_CONFIG.url, {
+      attribution: STREET_TILE_CONFIG.attribution,
+      maxZoom: STREET_TILE_CONFIG.maxZoom,
     }).addTo(map);
 
     map.on("click", (e: L.LeafletMouseEvent) => {
@@ -159,6 +170,8 @@ export function FarmLocationPicker({
     return () => {
       window.clearTimeout(timer);
       resizeObserver?.disconnect();
+      tileLayerRef.current?.remove();
+      tileLayerRef.current = null;
       markerRef.current?.remove();
       markerRef.current = null;
       map.remove();
@@ -166,6 +179,38 @@ export function FarmLocationPicker({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Initialize once per mount
   }, []);
+
+  // Switch between Street View (OpenStreetMap) and Satellite View
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    tileLayerRef.current?.remove();
+    const useSatellite =
+      allowSatellite && layerMode === "satellite" && satelliteConfig !== null;
+    const cfg = useSatellite ? satelliteConfig : STREET_TILE_CONFIG;
+
+    const nextLayer = L.tileLayer(cfg.url, {
+      attribution: cfg.attribution,
+      maxZoom: cfg.maxZoom,
+    });
+
+    if (useSatellite) {
+      let errorCount = 0;
+      nextLayer.on("tileerror", () => {
+        errorCount += 1;
+        if (errorCount >= 3) {
+          setSatelliteUnavailable(true);
+        }
+      });
+      nextLayer.on("tileload", () => {
+        setSatelliteUnavailable(false);
+      });
+    }
+
+    nextLayer.addTo(map);
+    tileLayerRef.current = nextLayer;
+  }, [allowSatellite, layerMode, satelliteConfig]);
 
   // Sync single draggable marker with value
   useEffect(() => {
@@ -441,6 +486,65 @@ export function FarmLocationPicker({
 
       {/* Interactive Leaflet Map */}
       <div className="relative overflow-hidden rounded-2xl border border-[#172E23]/15 bg-[#E9E9E1]">
+        {allowSatellite && (
+          <div
+            className="absolute top-2.5 right-2.5 z-[1000] flex items-center gap-1 rounded-full border border-[#172E23]/15 bg-white/95 p-1 shadow-sm backdrop-blur-sm"
+            role="group"
+            aria-label="Map layer mode"
+          >
+            <Layers className="ml-1.5 h-3.5 w-3.5 text-[#828D6C]" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={() => {
+                setLayerMode("street");
+                setSatelliteUnavailable(false);
+              }}
+              className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                layerMode === "street"
+                  ? "bg-[#172E23] text-white"
+                  : "text-[#172E23] hover:bg-[#F5F4EE]"
+              }`}
+            >
+              Street
+            </button>
+            <button
+              type="button"
+              disabled={!satelliteConfig}
+              onClick={() => setLayerMode("satellite")}
+              title={
+                satelliteConfig
+                  ? "Switch to Satellite imagery"
+                  : "Satellite imagery is not configured"
+              }
+              className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-50 ${
+                layerMode === "satellite" && satelliteConfig
+                  ? "bg-[#172E23] text-white"
+                  : "text-[#172E23] hover:bg-[#F5F4EE]"
+              }`}
+            >
+              Satellite
+            </button>
+          </div>
+        )}
+
+        {allowSatellite &&
+          layerMode === "satellite" &&
+          (!satelliteConfig || satelliteUnavailable) && (
+            <div className="absolute right-2.5 bottom-7 left-2.5 z-[1000] flex items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50/95 px-3 py-2 text-[11px] text-amber-950 shadow-sm">
+            <span>
+              Satellite imagery is temporarily unavailable. You can switch back to Street
+              View anytime.
+            </span>
+            <button
+              type="button"
+              onClick={() => setLayerMode("street")}
+              className="shrink-0 rounded-full border border-amber-300 bg-white px-2.5 py-0.5 font-semibold text-amber-950 hover:bg-amber-100"
+            >
+              Street View
+            </button>
+          </div>
+        )}
+
         <div
           ref={mapContainerRef}
           className="h-[300px] w-full sm:h-[360px] lg:h-[400px]"

@@ -2,18 +2,22 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Building2,
   Camera,
   CheckCircle2,
   ClipboardList,
+  CreditCard,
+  Download,
   ExternalLink,
   History,
   Link2,
   Network,
+  Pencil,
   Plus,
+  Printer,
   ShieldAlert,
   Sprout,
   Trash2,
@@ -21,8 +25,26 @@ import {
   User,
 } from "lucide-react";
 import { AdminModal } from "@/components/AdminModal";
+import { IdCardPreview } from "@/components/id-card/IdCardRenderer";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { MemberAvatar } from "@/components/ui/MemberAvatar";
+import { MobileRowActionMenu } from "@/components/admin/MobileManagementPrimitives";
+import { PsgcAddressSelector } from "@/components/ui/PsgcAddressSelector";
+import { toast } from "@/components/ui/toast";
+import { downloadIdCardSidePng } from "@/lib/id-card-canvas";
+import {
+  buildMembershipIdsPdfBytes,
+  triggerPdfDownload,
+} from "@/lib/id-card-pdf";
+import {
+  createDefaultIdTemplateConfig,
+  type IdCardMemberData,
+  type IdTemplateRecord,
+} from "@/lib/id-template";
+import { canDownloadPrintableIds } from "@/lib/roles";
+import { formatConsentSourceLabel } from "@/lib/membership-consent";
+import { getPublicDirectoryEligibilityStatus } from "@/lib/public-directory-eligibility";
+import { INTEREST_AREAS, SEX_ASSIGNED_AT_BIRTH_OPTIONS } from "@/lib/validation";
 import { UI } from "@/lib/ui";
 
 type ProfileTab = "overview" | "chapter" | "officers" | "farms" | "history";
@@ -32,6 +54,9 @@ interface MemberProfilePayload {
     id: number;
     membershipNumber: string | null;
     fullName: string;
+    firstName?: string | null;
+    middleName?: string | null;
+    lastName?: string | null;
     email: string;
     contactNumber: string;
     province: string;
@@ -40,7 +65,13 @@ interface MemberProfilePayload {
     chapterId: number | null;
     chapterAffiliationText: string | null;
     birthDate: string;
+    sexAssignedAtBirth?: string | null;
     interestArea: string;
+    guardianName?: string | null;
+    guardianContact?: string | null;
+    emergencyContactName?: string | null;
+    emergencyContactNumber?: string | null;
+    emergencyContactAddress?: string | null;
     registrationStatus: string;
     verificationStatus: string;
     approvalStatus: string;
@@ -54,7 +85,20 @@ interface MemberProfilePayload {
     orientationStatus: string;
     profileImageKey: string | null;
     profilePhotoUrl: string | null;
+    pendingPhotoUrl?: string | null;
+    photoReviewStatus?: string;
+    photoReviewNotes?: string | null;
     photoPublicConsent: boolean;
+    publicDirectorySlug?: string | null;
+    publicDirectoryConsent?: boolean;
+    publicDirectoryConsentAt?: string | null;
+    publicDirectoryWithdrawnAt?: string | null;
+    publicDirectorySuppressed?: boolean;
+    publicDirectoryUpdatedAt?: string | null;
+    publicDirectoryConsentSource?: string | null;
+    publicDirectoryConsentBasis?: string | null;
+    termsVersion?: string | null;
+    privacyConsentAt?: string | null;
     createdAt: string;
     age: number | null;
     isMinor: boolean;
@@ -118,6 +162,14 @@ interface MemberProfilePayload {
     province: string;
     isPublished: boolean;
   }>;
+  consentHistory?: Array<{
+    id: number;
+    actorType: string;
+    actorId: string;
+    action: string;
+    details: Record<string, unknown> | null;
+    createdAt: string;
+  }>;
 }
 
 const RELATIONSHIP_LABELS: Record<string, string> = {
@@ -136,10 +188,14 @@ const VALID_PROFILE_TABS = new Set<ProfileTab>([
 
 export function MemberProfileClient({
   memberId,
+  adminRole,
 }: {
   memberId: number;
   adminName?: string;
+  adminRole?: string;
 }) {
+  const canEditDetails = adminRole === "super_admin" || adminRole === "admin";
+  const isSuperAdmin = adminRole === "super_admin";
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -171,6 +227,56 @@ export function MemberProfileClient({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState("");
+  const [photoReviewBusy, setPhotoReviewBusy] = useState(false);
+
+  // Record Documented Directory Consent Modal (Super Admin only)
+  const [recordConsentOpen, setRecordConsentOpen] = useState(false);
+  const [consentBasis, setConsentBasis] = useState("");
+  const [confirmPostWithdrawal, setConfirmPostWithdrawal] = useState(false);
+  const [recordConsentBusy, setRecordConsentBusy] = useState(false);
+  const [recordConsentError, setRecordConsentError] = useState("");
+  const [directoryToggleBusy, setDirectoryToggleBusy] = useState(false);
+
+  // Digital ID Modal
+  const [idModalOpen, setIdModalOpen] = useState(false);
+  const [idLoading, setIdLoading] = useState(false);
+  const [idError, setIdError] = useState("");
+  const [idPayload, setIdPayload] = useState<{
+    member: IdCardMemberData;
+    activeTemplate: IdTemplateRecord | null;
+  } | null>(null);
+  const [idExportingSide, setIdExportingSide] = useState<
+    "front" | "back" | "pdf_sheet" | "pdf_cropped" | null
+  >(null);
+
+  // Edit Member Details Modal
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState("");
+  const [editForm, setEditForm] = useState({
+    firstName: "",
+    middleName: "",
+    lastName: "",
+    fullName: "",
+    email: "",
+    contactNumber: "",
+    province: "",
+    municipality: "",
+    barangay: "",
+    provinceCode: "",
+    cityCode: "",
+    barangayCode: "",
+    addressDetails: "",
+    manualAddressFallback: false,
+    birthDate: "",
+    sexAssignedAtBirth: "",
+    interestArea: "",
+    guardianName: "",
+    guardianContact: "",
+    emergencyContactName: "",
+    emergencyContactNumber: "",
+    emergencyContactAddress: "",
+  });
 
   // Link Existing Farm Modal
   const [linkModalOpen, setLinkModalOpen] = useState(false);
@@ -414,22 +520,79 @@ export function MemberProfileClient({
     }
   }
 
+  const tabNavRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const activeEl = tabNavRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
+    activeEl?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+  }, [tab]);
+
   const m = data?.member;
 
+  const openDigitalIdModal = async () => {
+    setIdModalOpen(true);
+    setIdLoading(true);
+    setIdError("");
+    try {
+      const res = await fetch(`/api/admin/members/${memberId}/digital-id`);
+      const json = await res.json();
+      if (!res.ok) {
+        setIdError(json.error || "Unable to load Digital ID.");
+        setIdPayload(null);
+        return;
+      }
+      setIdPayload({
+        member: {
+          membershipNumber: json.membershipNumber,
+          fullName: json.fullName,
+          lastName: json.lastName,
+          firstName: json.firstName,
+          middleName: json.middleName,
+          birthDate: json.birthDate,
+          address: json.address,
+          sexAssignedAtBirth: json.sexAssignedAtBirth,
+          contactNumber: json.contactNumber,
+          chapterName: json.chapterName,
+          dateIssued: json.dateIssued,
+          province: json.province,
+          municipality: json.municipality,
+          approvalStatus: json.approvalStatus,
+          verificationStatus: json.verificationStatus,
+          profilePhotoUrl: json.profilePhotoUrl,
+          emergencyContactName: json.emergencyContactName,
+          emergencyContactNumber: json.emergencyContactNumber,
+          emergencyContactAddress: json.emergencyContactAddress,
+          qrDataUrl: json.qrDataUrl,
+        },
+        activeTemplate: json.activeTemplate ?? null,
+      });
+    } catch {
+      setIdError("Network error while loading Digital ID.");
+    } finally {
+      setIdLoading(false);
+    }
+  };
+
   return (
-    <div className="space-y-6 text-[#202520]">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs text-[#828D6C]">
-          <Link href="/admin/members" className="font-medium text-[#172E23] hover:underline">
+    <div className="space-y-3 text-[#202520] lg:space-y-6">
+      <div className="flex items-center justify-between gap-2">
+        <nav
+          aria-label="Breadcrumb"
+          className="flex min-w-0 items-center gap-1.5 text-xs text-[#828D6C]"
+        >
+          <Link
+            href="/admin/members"
+            className="shrink-0 font-medium text-[#172E23] hover:underline"
+          >
             Members &amp; IDs
           </Link>
-          <span aria-hidden="true">/</span>
-          <span>{m ? m.fullName : `Member #${memberId}`}</span>
+          <span aria-hidden="true" className="shrink-0">/</span>
+          <span className="truncate">{m ? m.fullName : `Member #${memberId}`}</span>
         </nav>
 
         <Link
           href="/admin/members"
-          className="inline-flex items-center gap-1.5 rounded-full border border-[#172E23]/20 bg-white px-4 py-1.5 text-xs font-medium text-[#172E23] transition-colors hover:bg-[#F5F4EE]"
+          className="hidden items-center gap-1.5 rounded-full border border-[#172E23]/20 bg-white px-4 py-1.5 text-xs font-medium text-[#172E23] transition-colors hover:bg-[#F5F4EE] lg:inline-flex"
         >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
           Back to Members
@@ -459,23 +622,32 @@ export function MemberProfileClient({
             {loading ? "Loading member profile..." : error || "Member not found."}
           </div>
         ) : (
-          <div className="space-y-6">
+          <div className="space-y-4 lg:space-y-6">
             {/* Profile Hero Card */}
-            <section className="rounded-2xl border border-[#172E23]/12 bg-white p-6">
-              <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-center">
-                <div className="flex items-center gap-5">
-                  <MemberAvatar
-                    src={m.profilePhotoUrl}
-                    name={m.fullName}
-                    size="xl"
-                  />
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h1 className="text-2xl font-semibold text-[#172E23]">
+            <section className="rounded-2xl border border-[#172E23]/12 bg-white p-4 lg:p-6">
+              <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center lg:gap-6">
+                <div className="flex items-center gap-3.5 lg:gap-5">
+                  <div className="shrink-0 lg:hidden">
+                    <MemberAvatar
+                      src={m.profilePhotoUrl}
+                      name={m.fullName}
+                      size="md"
+                    />
+                  </div>
+                  <div className="hidden shrink-0 lg:block">
+                    <MemberAvatar
+                      src={m.profilePhotoUrl}
+                      name={m.fullName}
+                      size="xl"
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5 lg:gap-2">
+                      <h1 className="text-lg font-semibold leading-snug text-[#172E23] lg:text-2xl">
                         {m.fullName}
                       </h1>
                       <span
-                        className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize lg:px-2.5 lg:text-xs ${
                           m.isRevoked
                             ? "bg-red-100 text-red-800"
                             : m.isArchived
@@ -492,25 +664,108 @@ export function MemberProfileClient({
                             : m.approvalStatus}
                       </span>
                       {m.isMinor && (
-                        <span className="rounded-full bg-[#F5F4EE] px-2.5 py-0.5 text-xs font-medium text-[#828D6C]">
-                          Minor (Protected Privacy)
+                        <span className="rounded-full bg-[#F5F4EE] px-2 py-0.5 text-[11px] font-medium text-[#828D6C] lg:px-2.5 lg:text-xs">
+                          Minor
                         </span>
                       )}
                     </div>
-                    <p className="mt-1 font-mono text-xs text-[#828D6C]">
+                    <p className="mt-0.5 truncate font-mono text-xs text-[#828D6C] lg:mt-1">
                       {m.membershipNumber
-                        ? `Membership ID: ${m.membershipNumber}`
-                        : "Pending Applicant (No Official ID Issued Yet)"}
+                        ? m.membershipNumber
+                        : "Pending ID"}
                     </p>
-                    <p className="mt-1 text-xs text-[#202520]/70">
+                    <p className="mt-0.5 truncate text-xs text-[#202520]/70 lg:mt-1">
                       {m.chapter
-                        ? `Chapter: ${m.chapter.name} (${m.chapter.municipality})`
+                        ? `${m.chapter.name} (${m.chapter.municipality})`
                         : m.chapterAffiliationText || "Independent / Unassigned Chapter"}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2.5">
+                {/* Compact Mobile Action Row: [ Photo ] [ Digital ID ] [ ••• ] */}
+                <div className="flex items-center gap-2 lg:hidden">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPhotoError("");
+                      setSelectedFile(null);
+                      setPreviewUrl(null);
+                      setPhotoModalOpen(true);
+                    }}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#172E23]/20 bg-white px-3.5 text-xs font-semibold text-[#172E23] transition-colors hover:bg-[#F5F4EE]"
+                  >
+                    <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Photo</span>
+                  </button>
+                  {m.approvalStatus === "approved" &&
+                    m.membershipNumber &&
+                    !m.isRevoked &&
+                    !m.isArchived && (
+                      <button
+                        type="button"
+                        onClick={openDigitalIdModal}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#172E23] px-3.5 text-xs font-semibold text-[#DCEB97] transition-colors hover:bg-[#172E23]/90"
+                      >
+                        <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Digital ID</span>
+                      </button>
+                    )}
+                  {(m.chapter || canEditDetails) && (
+                    <MobileRowActionMenu
+                      recordTitle={m.fullName}
+                      items={[
+                        ...(m.chapter
+                          ? [
+                              {
+                                label: "Open Chapter Workspace",
+                                tone: "primary" as const,
+                                onClick: () =>
+                                  router.push(`/admin/chapters/${m.chapter!.id}`),
+                              },
+                            ]
+                          : []),
+                        ...(canEditDetails
+                          ? [
+                              {
+                                label: "Edit Member Details",
+                                onClick: () => {
+                                  setEditError("");
+                                  setEditForm({
+                                    firstName: m.firstName ?? "",
+                                    middleName: m.middleName ?? "",
+                                    lastName: m.lastName ?? "",
+                                    fullName: m.fullName,
+                                    email: m.email,
+                                    contactNumber: m.contactNumber,
+                                    province: m.province,
+                                    municipality: m.municipality,
+                                    barangay: m.barangay,
+                                    provinceCode: "",
+                                    cityCode: "",
+                                    barangayCode: "",
+                                    addressDetails: "",
+                                    manualAddressFallback: false,
+                                    birthDate: m.birthDate,
+                                    sexAssignedAtBirth: m.sexAssignedAtBirth ?? "",
+                                    interestArea: m.interestArea,
+                                    guardianName: m.guardianName ?? "",
+                                    guardianContact: m.guardianContact ?? "",
+                                    emergencyContactName: m.emergencyContactName ?? "",
+                                    emergencyContactNumber: m.emergencyContactNumber ?? "",
+                                    emergencyContactAddress: m.emergencyContactAddress ?? "",
+                                  });
+                                  setEditModalOpen(true);
+                                },
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
+                  )}
+                </div>
+
+                {/* Desktop Action Buttons */}
+                <div className="hidden flex-wrap items-center gap-2.5 lg:flex">
                   <button
                     type="button"
                     onClick={() => {
@@ -524,6 +779,19 @@ export function MemberProfileClient({
                     <Camera className="h-4 w-4" aria-hidden="true" />
                     {m.profilePhotoUrl ? "Change Photo" : "Upload Photo"}
                   </button>
+                  {m.approvalStatus === "approved" &&
+                    m.membershipNumber &&
+                    !m.isRevoked &&
+                    !m.isArchived && (
+                      <button
+                        type="button"
+                        onClick={openDigitalIdModal}
+                        className={UI.btnSecondary}
+                      >
+                        <CreditCard className="h-4 w-4" aria-hidden="true" />
+                        Digital ID
+                      </button>
+                    )}
                   {m.chapter && (
                     <Link
                       href={`/admin/chapters/${m.chapter.id}`}
@@ -535,6 +803,90 @@ export function MemberProfileClient({
                   )}
                 </div>
               </div>
+
+              {/* Pending Member Photo Review */}
+              {m.pendingPhotoUrl && (
+                <div className="mt-5 flex flex-col justify-between gap-4 rounded-xl border border-amber-700/25 bg-amber-50 p-4 sm:flex-row sm:items-center">
+                  <div className="flex items-center gap-3.5">
+                    <img
+                      src={m.pendingPhotoUrl}
+                      alt={`${m.fullName} pending ID photo`}
+                      className="h-16 w-12 shrink-0 rounded-lg border border-amber-700/25 bg-white object-cover"
+                    />
+                    <div>
+                      <p className="text-xs font-semibold text-amber-950">
+                        Pending ID Photo Submission (Awaiting Review)
+                      </p>
+                      <p className="mt-0.5 text-xs text-amber-900/80">
+                        {m.profilePhotoUrl
+                          ? "The current approved photo remains active on official IDs until you approve this replacement."
+                          : "Member has no active ID photo yet. Approving will set this as their official ID photo."}
+                      </p>
+                    </div>
+                  </div>
+                  {canEditDetails && (
+                    <div className="flex shrink-0 flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={photoReviewBusy}
+                        onClick={async () => {
+                          setPhotoReviewBusy(true);
+                          try {
+                            const res = await fetch(`/api/admin/members/${memberId}/photo`, {
+                              method: "PATCH",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ action: "approve_pending" }),
+                            });
+                            const json = await res.json();
+                            if (!res.ok) {
+                              toast.error(json.error || "Failed to approve photo.");
+                              return;
+                            }
+                            toast.success("Member ID photo approved.");
+                            await loadProfile();
+                          } catch {
+                            toast.error("Network error while approving photo.");
+                          } finally {
+                            setPhotoReviewBusy(false);
+                          }
+                        }}
+                        className={UI.btnPrimary}
+                      >
+                        <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                        Approve Photo
+                      </button>
+                      <button
+                        type="button"
+                        disabled={photoReviewBusy}
+                        onClick={async () => {
+                          setPhotoReviewBusy(true);
+                          try {
+                            const res = await fetch(`/api/admin/members/${memberId}/photo`, {
+                              method: "PATCH",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ action: "reject_pending" }),
+                            });
+                            const json = await res.json();
+                            if (!res.ok) {
+                              toast.error(json.error || "Failed to reject photo.");
+                              return;
+                            }
+                            toast.info("Pending photo rejected. Previous photo preserved.");
+                            await loadProfile();
+                          } catch {
+                            toast.error("Network error while rejecting photo.");
+                          } finally {
+                            setPhotoReviewBusy(false);
+                          }
+                        }}
+                        className="inline-flex h-11 items-center justify-center rounded-full border border-red-700/25 bg-white px-5 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-60"
+                      >
+                        Reject Photo
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Photo Privacy Control */}
               <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#172E23]/10 bg-[#F5F4EE]/70 px-4 py-3 text-xs">
@@ -561,10 +913,11 @@ export function MemberProfileClient({
               </div>
             </section>
 
-            {/* Tabs */}
+            {/* Tabs — single-row scrollable on mobile, wrapping on desktop */}
             <nav
+              ref={tabNavRef}
               aria-label="Member profile sections"
-              className="flex flex-wrap gap-2"
+              className="no-scrollbar flex flex-nowrap gap-2 overflow-x-auto pb-1 lg:flex-wrap lg:overflow-visible lg:pb-0"
             >
               {(
                 [
@@ -572,7 +925,7 @@ export function MemberProfileClient({
                   { id: "chapter", label: "Chapter", icon: Building2 },
                   {
                     id: "officers",
-                    label: `Officer Positions (${data.officerAssignments.length})`,
+                    label: `Positions (${data.officerAssignments.length})`,
                     icon: Network,
                   },
                   {
@@ -582,7 +935,7 @@ export function MemberProfileClient({
                   },
                   {
                     id: "history",
-                    label: `Membership History (${data.membershipRecords.length})`,
+                    label: `History (${data.membershipRecords.length})`,
                     icon: History,
                   },
                 ] as const
@@ -593,8 +946,11 @@ export function MemberProfileClient({
                   <button
                     key={item.id}
                     type="button"
+                    aria-current={active ? "page" : undefined}
                     onClick={() => setTab(item.id)}
-                    className={active ? UI.chipActive : UI.chipInactive}
+                    className={`shrink-0 whitespace-nowrap ${
+                      active ? UI.chipActive : UI.chipInactive
+                    }`}
                   >
                     <Icon className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
                     {item.label}
@@ -605,12 +961,12 @@ export function MemberProfileClient({
 
             {/* Tab Content */}
             {tab === "overview" && (
-              <section className="grid grid-cols-1 gap-6 md:grid-cols-2">
-                <div className="rounded-2xl border border-[#172E23]/12 bg-white p-6">
-                  <h2 className="text-sm font-semibold uppercase tracking-[0.12em] text-[#828D6C]">
+              <section className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:gap-6">
+                <div className="rounded-2xl border border-[#172E23]/12 bg-white p-3.5 lg:p-6">
+                  <h2 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#828D6C] lg:text-sm">
                     Membership &amp; Status
                   </h2>
-                  <dl className="mt-4 space-y-3 text-sm">
+                  <dl className="mt-3 space-y-2 text-xs sm:text-sm lg:mt-4 lg:space-y-3">
                     <div className="flex justify-between gap-4">
                       <dt className="text-[#828D6C]">Membership ID</dt>
                       <dd className="font-mono font-medium text-[#172E23]">
@@ -650,11 +1006,74 @@ export function MemberProfileClient({
                   </dl>
                 </div>
 
-                <div className="rounded-2xl border border-[#172E23]/12 bg-white p-6">
-                  <h2 className="text-sm font-semibold uppercase tracking-[0.12em] text-[#828D6C]">
-                    Personal &amp; Contact (Admin-Only)
-                  </h2>
+                <div className="rounded-2xl border border-[#172E23]/12 bg-white p-3.5 lg:p-6">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#828D6C] lg:text-sm">
+                      Personal &amp; Contact (Admin-Only)
+                    </h2>
+                    {canEditDetails && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditError("");
+                          setEditForm({
+                            firstName: m.firstName ?? "",
+                            middleName: m.middleName ?? "",
+                            lastName: m.lastName ?? "",
+                            fullName: m.fullName,
+                            email: m.email,
+                            contactNumber: m.contactNumber,
+                            province: m.province,
+                            municipality: m.municipality,
+                            barangay: m.barangay,
+                            provinceCode: "",
+                            cityCode: "",
+                            barangayCode: "",
+                            addressDetails: "",
+                            manualAddressFallback: false,
+                            birthDate: m.birthDate,
+                            sexAssignedAtBirth: m.sexAssignedAtBirth ?? "",
+                            interestArea: m.interestArea,
+                            guardianName: m.guardianName ?? "",
+                            guardianContact: m.guardianContact ?? "",
+                            emergencyContactName: m.emergencyContactName ?? "",
+                            emergencyContactNumber: m.emergencyContactNumber ?? "",
+                            emergencyContactAddress: m.emergencyContactAddress ?? "",
+                          });
+                          setEditModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#172E23]/20 bg-[#F5F4EE] px-3 py-1 text-xs font-medium text-[#172E23] hover:bg-[#DCEB97]/40"
+                      >
+                        <Pencil className="h-3 w-3" aria-hidden="true" />
+                        Edit Details
+                      </button>
+                    )}
+                  </div>
                   <dl className="mt-4 space-y-3 text-sm">
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-[#828D6C]">First Name</dt>
+                      <dd className="font-medium text-[#172E23]">
+                        {m.firstName || "Not Provided"}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-[#828D6C]">Middle Name</dt>
+                      <dd className="font-medium text-[#172E23]">
+                        {m.middleName || "Not Provided"}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-[#828D6C]">Last Name</dt>
+                      <dd className="font-medium text-[#172E23]">
+                        {m.lastName || "Not Provided"}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-[#828D6C]">Sex Assigned at Birth</dt>
+                      <dd className="font-medium text-[#172E23]">
+                        {m.sexAssignedAtBirth || "Not Provided"}
+                      </dd>
+                    </div>
                     <div className="flex justify-between gap-4">
                       <dt className="text-[#828D6C]">Email</dt>
                       <dd className="font-medium text-[#172E23]">{m.email}</dd>
@@ -680,6 +1099,348 @@ export function MemberProfileClient({
                       <dd className="font-medium text-[#172E23]">{m.interestArea}</dd>
                     </div>
                   </dl>
+                </div>
+
+                <div className="rounded-2xl border border-[#172E23]/12 bg-white p-6 md:col-span-2">
+                  <h2 className="text-sm font-semibold uppercase tracking-[0.12em] text-[#828D6C]">
+                    Emergency Contact (Official ID Back)
+                  </h2>
+                  <dl className="mt-4 grid grid-cols-1 gap-4 text-sm sm:grid-cols-3">
+                    <div>
+                      <dt className="text-[#828D6C]">Emergency Contact Name</dt>
+                      <dd className="mt-1 font-medium text-[#172E23]">
+                        {m.emergencyContactName || "Not Provided"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[#828D6C]">Emergency Contact Number</dt>
+                      <dd className="mt-1 font-medium text-[#172E23]">
+                        {m.emergencyContactNumber || "Not Provided"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[#828D6C]">Emergency Contact Address</dt>
+                      <dd className="mt-1 font-medium text-[#172E23]">
+                        {m.emergencyContactAddress || "Not Provided"}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+
+                {/* Public Directory Visibility & Consent */}
+                <div className="rounded-2xl border border-[#172E23]/12 bg-white p-3.5 md:col-span-2 lg:p-6">
+                  {(() => {
+                    const directoryStatus = getPublicDirectoryEligibilityStatus({
+                      approvalStatus: m.approvalStatus,
+                      isRevoked: m.isRevoked,
+                      isArchived: m.isArchived,
+                      birthDate: m.birthDate,
+                      publicDirectoryConsent: Boolean(m.publicDirectoryConsent),
+                      publicDirectoryConsentAt: m.publicDirectoryConsentAt ?? null,
+                      publicDirectoryConsentSource: m.publicDirectoryConsentSource ?? null,
+                      publicDirectoryConsentBasis: m.publicDirectoryConsentBasis ?? null,
+                      publicDirectoryWithdrawnAt: m.publicDirectoryWithdrawnAt ?? null,
+                      publicDirectorySuppressed: Boolean(m.publicDirectorySuppressed),
+                      publicDirectorySlug: m.publicDirectorySlug ?? null,
+                    });
+
+                    const isBaseEligible =
+                      m.approvalStatus === "approved" &&
+                      !m.isRevoked &&
+                      !m.isArchived &&
+                      !m.isMinor;
+                    const isListingOn = directoryStatus.publicListing === "Enabled";
+                    const canToggleDirectory =
+                      isBaseEligible && (isListingOn ? canEditDetails : isSuperAdmin);
+
+                    const handleToggleDirectory = async () => {
+                      if (directoryToggleBusy || !canToggleDirectory) return;
+
+                      if (isListingOn) {
+                        setDirectoryToggleBusy(true);
+                        try {
+                          const res = await fetch(`/api/admin/members/${memberId}`, {
+                            method: "PATCH",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                              action: "update_directory_suppression",
+                              suppressed: true,
+                            }),
+                          });
+                          const json = await res.json();
+                          if (!res.ok) {
+                            toast.error(json.error || "Failed to disable public listing.");
+                            return;
+                          }
+                          toast.success(
+                            "Public directory listing turned OFF (admin-hidden). Slug and consent history preserved."
+                          );
+                          await loadProfile();
+                        } catch {
+                          toast.error("Network error while disabling public listing.");
+                        } finally {
+                          setDirectoryToggleBusy(false);
+                        }
+                        return;
+                      }
+
+                      // Turning ON
+                      if (
+                        directoryStatus.hasDocumentedConsent &&
+                        m.publicDirectoryWithdrawnAt === null
+                      ) {
+                        setDirectoryToggleBusy(true);
+                        try {
+                          const res = await fetch(`/api/admin/members/${memberId}`, {
+                            method: "PATCH",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                              action: "activate_directory_listing",
+                              unsuppress: true,
+                            }),
+                          });
+                          const json = await res.json();
+                          if (!res.ok) {
+                            toast.error(json.error || "Failed to enable public listing.");
+                            return;
+                          }
+                          toast.success("Public directory listing is now ON.");
+                          await loadProfile();
+                        } catch {
+                          toast.error("Network error while enabling public listing.");
+                        } finally {
+                          setDirectoryToggleBusy(false);
+                        }
+                        return;
+                      }
+
+                      // Missing documented consent or withdrawn -> require permission confirmation
+                      setConsentBasis("");
+                      setConfirmPostWithdrawal(false);
+                      setRecordConsentError("");
+                      setRecordConsentOpen(true);
+                    };
+
+                    return (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <h2 className="text-sm font-semibold uppercase tracking-[0.12em] text-[#828D6C]">
+                              Public 4-H Member Directory
+                            </h2>
+                            <p className="mt-1 text-xs text-[#202520]/70">
+                              Only adult (18+), approved, active members with documented
+                              permission are listed publicly.
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-3">
+                            <div className="flex items-center gap-2.5 rounded-full border border-[#172E23]/15 bg-[#F5F4EE] px-3 py-1.5">
+                              <span className="text-xs font-semibold text-[#172E23]">
+                                Public Directory:
+                              </span>
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={isListingOn}
+                                aria-label="Toggle Public Directory listing"
+                                disabled={!canToggleDirectory || directoryToggleBusy}
+                                onClick={() => void handleToggleDirectory()}
+                                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                                  isListingOn ? "bg-[#172E23]" : "bg-[#828D6C]/45"
+                                }`}
+                              >
+                                <span
+                                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                                    isListingOn ? "translate-x-6" : "translate-x-1"
+                                  }`}
+                                />
+                              </button>
+                              <span
+                                className={`text-xs font-bold uppercase ${
+                                  isListingOn ? "text-[#172E23]" : "text-[#828D6C]"
+                                }`}
+                              >
+                                {directoryToggleBusy
+                                  ? "..."
+                                  : isListingOn
+                                    ? "ON"
+                                    : "OFF"}
+                              </span>
+                            </div>
+
+                            {isSuperAdmin &&
+                              isBaseEligible &&
+                              !isListingOn &&
+                              (!directoryStatus.hasDocumentedConsent ||
+                                m.publicDirectoryWithdrawnAt !== null) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConsentBasis("");
+                                    setConfirmPostWithdrawal(false);
+                                    setRecordConsentError("");
+                                    setRecordConsentOpen(true);
+                                  }}
+                                  className={UI.btnSecondary}
+                                >
+                                  {m.publicDirectoryConsent &&
+                                  m.publicDirectoryWithdrawnAt === null
+                                    ? "Verify Legacy Consent"
+                                    : "Record Consent"}
+                                </button>
+                              )}
+                          </div>
+                        </div>
+                        <dl className="mt-3.5 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3 lg:mt-4 lg:grid-cols-4 lg:gap-4 lg:text-sm">
+                          <div>
+                            <dt className="text-[#828D6C]">Public Directory</dt>
+                            <dd className="mt-1 font-medium text-[#172E23]">
+                              <span
+                                className={
+                                  isListingOn
+                                    ? "inline-flex items-center rounded-full bg-[#DCEB97]/60 px-2.5 py-0.5 text-[11px] font-semibold text-[#172E23] lg:text-xs"
+                                    : "inline-flex items-center rounded-full bg-[#F5F4EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#202520]/75 lg:text-xs"
+                                }
+                              >
+                                {isListingOn
+                                  ? "ON"
+                                  : m.publicDirectorySuppressed
+                                    ? "OFF (Admin Hidden)"
+                                    : "OFF"}
+                              </span>
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[#828D6C]">Consent Status</dt>
+                            <dd className="mt-1 font-medium text-[#172E23]">
+                              {m.publicDirectoryWithdrawnAt
+                                ? "Withdrawn by Member"
+                                : m.publicDirectoryConsent &&
+                                    !directoryStatus.hasDocumentedConsent
+                                  ? "Granted (Metadata Missing)"
+                                  : directoryStatus.consent}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[#828D6C]">Directory Eligibility</dt>
+                            <dd className="mt-1 font-medium text-[#172E23]">
+                              <span
+                                className={
+                                  directoryStatus.eligibility === "Eligible"
+                                    ? "inline-flex items-center rounded-full bg-[#DCEB97]/60 px-2.5 py-0.5 text-[11px] font-semibold text-[#172E23] lg:text-xs"
+                                    : "inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900 lg:text-xs"
+                                }
+                              >
+                                {directoryStatus.eligibility}
+                              </span>
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[#828D6C]">Consent Source</dt>
+                            <dd className="mt-1 font-medium text-[#172E23]">
+                              {formatConsentSourceLabel(m.publicDirectoryConsentSource)}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[#828D6C]">Terms Version</dt>
+                            <dd className="mt-1 text-[#172E23]">
+                              {m.termsVersion || "—"}
+                              {m.privacyConsentAt
+                                ? ` (${new Date(m.privacyConsentAt).toLocaleDateString()})`
+                                : ""}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[#828D6C]">Consent Date</dt>
+                            <dd className="mt-1 text-[#172E23]">
+                              {m.publicDirectoryConsentAt
+                                ? new Date(m.publicDirectoryConsentAt).toLocaleDateString()
+                                : "—"}
+                            </dd>
+                          </div>
+                          <div className="col-span-2 sm:col-span-1 lg:col-span-2">
+                            <dt className="text-[#828D6C]">Public Profile Preview</dt>
+                            <dd className="mt-1">
+                              {directoryStatus.eligibility === "Eligible" &&
+                              m.publicDirectorySlug ? (
+                                <Link
+                                  href={`/members/${encodeURIComponent(m.publicDirectorySlug)}`}
+                                  target="_blank"
+                                  className="inline-flex items-center gap-1 font-medium text-[#172E23] underline"
+                                >
+                                  View Public Profile
+                                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                                </Link>
+                              ) : (
+                                <span className="text-[#828D6C]">Not publicly accessible</span>
+                              )}
+                            </dd>
+                          </div>
+                        </dl>
+
+                        {m.publicDirectoryConsentBasis && (
+                          <p className="mt-3 rounded-xl bg-[#F5F4EE] px-3 py-2 text-xs text-[#202520]/80">
+                            <span className="font-semibold text-[#172E23]">
+                              Documented Basis:
+                            </span>{" "}
+                            {m.publicDirectoryConsentBasis}
+                          </p>
+                        )}
+
+                        {directoryStatus.reasons.length > 0 && (
+                          <details
+                            open
+                            className="mt-3 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-950"
+                          >
+                            <summary className="cursor-pointer font-semibold">
+                              Ineligibility Details ({directoryStatus.reasons.length})
+                            </summary>
+                            <ul className="mt-1.5 list-disc space-y-0.5 pl-4">
+                              {directoryStatus.reasons.map((reason) => (
+                                <li key={reason}>{reason}</li>
+                              ))}
+                            </ul>
+                          </details>
+                        )}
+
+                        {data.consentHistory && data.consentHistory.length > 0 && (
+                          <details className="mt-4 rounded-xl border border-[#172E23]/12 bg-[#F5F4EE]/60 p-3 text-xs">
+                            <summary className="cursor-pointer font-semibold text-[#172E23]">
+                              Consent &amp; Visibility History ({data.consentHistory.length})
+                            </summary>
+                            <ul className="mt-2.5 space-y-1.5 border-t border-[#172E23]/10 pt-2.5 text-[#202520]/85">
+                              {data.consentHistory.map((ev) => (
+                                <li
+                                  key={ev.id}
+                                  className="flex flex-wrap items-center justify-between gap-2"
+                                >
+                                  <span>
+                                    <strong className="text-[#172E23]">{ev.action}</strong>
+                                    {ev.details &&
+                                    typeof ev.details.basis === "string" &&
+                                    ev.details.basis
+                                      ? ` — ${ev.details.basis}`
+                                      : ""}
+                                  </span>
+                                  <span className="text-[#828D6C]">
+                                    {new Date(ev.createdAt).toLocaleString()}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          </details>
+                        )}
+
+                        <p className="mt-3 text-xs text-[#828D6C]">
+                          Last visibility update:{" "}
+                          {m.publicDirectoryUpdatedAt
+                            ? new Date(m.publicDirectoryUpdatedAt).toLocaleDateString()
+                            : "—"}
+                        </p>
+                      </>
+                    );
+                  })()}
                 </div>
               </section>
             )}
@@ -1207,6 +1968,525 @@ export function MemberProfileClient({
                 {addFarmBusy ? "Saving..." : "Create Farm"}
               </button>
             </div>
+          </div>
+        </form>
+      </AdminModal>
+
+      {/* Admin Digital ID Preview & Download Modal */}
+      <AdminModal
+        open={idModalOpen}
+        onClose={() => setIdModalOpen(false)}
+        title="Member Digital ID"
+        subtitle={
+          idPayload?.activeTemplate
+            ? `Rendered with active template: ${idPayload.activeTemplate.name}`
+            : "Rendered with default 4-H Digital ID layout (no custom template active)"
+        }
+        maxWidthClassName="max-w-4xl"
+        footer={
+          idPayload ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={idExportingSide !== null}
+                  onClick={async () => {
+                    setIdExportingSide("front");
+                    try {
+                      const tpl =
+                        idPayload.activeTemplate?.config ?? createDefaultIdTemplateConfig();
+                      await downloadIdCardSidePng(
+                        tpl.front,
+                        idPayload.member,
+                        `4H-ID-${idPayload.member.membershipNumber}-FRONT.png`
+                      );
+                    } finally {
+                      setIdExportingSide(null);
+                    }
+                  }}
+                  className={UI.btnPrimary}
+                >
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  {idExportingSide === "front" ? "Exporting..." : "Download Front PNG"}
+                </button>
+                <button
+                  type="button"
+                  disabled={idExportingSide !== null}
+                  onClick={async () => {
+                    setIdExportingSide("back");
+                    try {
+                      const tpl =
+                        idPayload.activeTemplate?.config ?? createDefaultIdTemplateConfig();
+                      await downloadIdCardSidePng(
+                        tpl.back,
+                        idPayload.member,
+                        `4H-ID-${idPayload.member.membershipNumber}-BACK.png`
+                      );
+                    } finally {
+                      setIdExportingSide(null);
+                    }
+                  }}
+                  className={UI.btnSecondary}
+                >
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  {idExportingSide === "back" ? "Exporting..." : "Download Back PNG"}
+                </button>
+                {canDownloadPrintableIds(adminRole ?? "") && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={idExportingSide !== null}
+                      onClick={async () => {
+                        setIdExportingSide("pdf_sheet");
+                        try {
+                          const tpl =
+                            idPayload.activeTemplate?.config ??
+                            createDefaultIdTemplateConfig();
+                          const bytes = await buildMembershipIdsPdfBytes(
+                            tpl,
+                            [idPayload.member],
+                            { preset: "sheet_fold", showCutGuides: true }
+                          );
+                          triggerPdfDownload(
+                            bytes,
+                            `4H-ID-${idPayload.member.membershipNumber}-Printable-8x11.pdf`
+                          );
+                          toast.success("Printable ID PDF downloaded.");
+                        } catch (err) {
+                          toast.error(
+                            err instanceof Error ? err.message : "Failed to generate PDF."
+                          );
+                        } finally {
+                          setIdExportingSide(null);
+                        }
+                      }}
+                      className={UI.btnPrimary}
+                    >
+                      <Printer className="h-4 w-4" aria-hidden="true" />
+                      {idExportingSide === "pdf_sheet"
+                        ? "Generating PDF..."
+                        : "Download Printable ID (8×11)"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idExportingSide !== null}
+                      onClick={async () => {
+                        setIdExportingSide("pdf_cropped");
+                        try {
+                          const tpl =
+                            idPayload.activeTemplate?.config ??
+                            createDefaultIdTemplateConfig();
+                          const bytes = await buildMembershipIdsPdfBytes(
+                            tpl,
+                            [idPayload.member],
+                            { preset: "cropped_single" }
+                          );
+                          triggerPdfDownload(
+                            bytes,
+                            `4H-ID-${idPayload.member.membershipNumber}-Cropped.pdf`
+                          );
+                        } finally {
+                          setIdExportingSide(null);
+                        }
+                      }}
+                      className={UI.btnSecondary}
+                    >
+                      <Download className="h-4 w-4" aria-hidden="true" />
+                      {idExportingSide === "pdf_cropped"
+                        ? "Generating..."
+                        : "Cropped Front/Back PDF"}
+                    </button>
+                  </>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setIdModalOpen(false)}
+                className={UI.btnSecondary}
+              >
+                Close
+              </button>
+            </div>
+          ) : null
+        }
+      >
+        {idLoading ? (
+          <p className="py-8 text-center text-sm text-[#828D6C]">Loading Digital ID...</p>
+        ) : idError ? (
+          <div className="rounded-xl border border-red-700/25 bg-red-50 p-4 text-sm text-red-800">
+            {idError}
+          </div>
+        ) : idPayload ? (
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+            <div>
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#828D6C]">
+                Front of ID
+              </p>
+              <IdCardPreview
+                side={
+                  (idPayload.activeTemplate?.config ?? createDefaultIdTemplateConfig()).front
+                }
+                member={idPayload.member}
+              />
+            </div>
+            <div>
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#828D6C]">
+                Back of ID
+              </p>
+              <IdCardPreview
+                side={
+                  (idPayload.activeTemplate?.config ?? createDefaultIdTemplateConfig()).back
+                }
+                member={idPayload.member}
+              />
+            </div>
+          </div>
+        ) : null}
+      </AdminModal>
+
+      {/* Edit Member Details Modal */}
+      <AdminModal
+        open={editModalOpen}
+        onClose={() => {
+          if (!editSaving) setEditModalOpen(false);
+        }}
+        title="Edit Member Profile Details"
+        subtitle="Update official ID fields, contact information, and emergency contact details."
+        maxWidthClassName="max-w-2xl"
+      >
+        {editError && (
+          <div className="mb-4 rounded-xl border border-red-700/25 bg-red-50 p-3 text-sm text-red-800">
+            {editError}
+          </div>
+        )}
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setEditSaving(true);
+            setEditError("");
+            try {
+              const res = await fetch(`/api/admin/members/${memberId}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  action: "update_details",
+                  ...editForm,
+                  sexAssignedAtBirth: editForm.sexAssignedAtBirth || null,
+                  emergencyContactName: editForm.emergencyContactName || null,
+                  emergencyContactNumber: editForm.emergencyContactNumber || null,
+                  emergencyContactAddress: editForm.emergencyContactAddress || null,
+                }),
+              });
+              const json = await res.json();
+              if (!res.ok) {
+                const msg = json.error || "Failed to update member details.";
+                setEditError(msg);
+                toast.error(msg);
+                return;
+              }
+              setEditModalOpen(false);
+              setFeedback("Member profile details updated.");
+              toast.success("Member profile details updated.");
+              await loadProfile();
+            } catch {
+              const msg = "Network error while saving member details.";
+              setEditError(msg);
+              toast.error(msg);
+            } finally {
+              setEditSaving(false);
+            }
+          }}
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2"
+        >
+          <div>
+            <label htmlFor="edit-first-name" className="block text-xs font-medium text-[#172E23]">
+              First Name
+            </label>
+            <input
+              id="edit-first-name"
+              type="text"
+              value={editForm.firstName}
+              onChange={(e) => setEditForm({ ...editForm, firstName: e.target.value })}
+              className={`mt-1 ${UI.input}`}
+            />
+          </div>
+          <div>
+            <label htmlFor="edit-middle-name" className="block text-xs font-medium text-[#172E23]">
+              Middle Name
+            </label>
+            <input
+              id="edit-middle-name"
+              type="text"
+              value={editForm.middleName}
+              onChange={(e) => setEditForm({ ...editForm, middleName: e.target.value })}
+              className={`mt-1 ${UI.input}`}
+            />
+          </div>
+          <div>
+            <label htmlFor="edit-last-name" className="block text-xs font-medium text-[#172E23]">
+              Last Name
+            </label>
+            <input
+              id="edit-last-name"
+              type="text"
+              value={editForm.lastName}
+              onChange={(e) => setEditForm({ ...editForm, lastName: e.target.value })}
+              className={`mt-1 ${UI.input}`}
+            />
+          </div>
+          <div>
+            <label htmlFor="edit-sex" className="block text-xs font-medium text-[#172E23]">
+              Sex Assigned at Birth
+            </label>
+            <CustomSelect
+              id="edit-sex"
+              aria-label="Sex Assigned at Birth"
+              value={editForm.sexAssignedAtBirth}
+              onValueChange={(val) => setEditForm({ ...editForm, sexAssignedAtBirth: val })}
+              options={[
+                { value: "", label: "Not Provided" },
+                ...SEX_ASSIGNED_AT_BIRTH_OPTIONS.map((opt) => ({ value: opt, label: opt })),
+              ]}
+              className="mt-1 w-full"
+            />
+          </div>
+          <div>
+            <label htmlFor="edit-dob" className="block text-xs font-medium text-[#172E23]">
+              Date of Birth
+            </label>
+            <input
+              id="edit-dob"
+              type="date"
+              required
+              value={editForm.birthDate}
+              onChange={(e) => setEditForm({ ...editForm, birthDate: e.target.value })}
+              className={`mt-1 ${UI.input}`}
+            />
+          </div>
+          <div>
+            <label htmlFor="edit-phone" className="block text-xs font-medium text-[#172E23]">
+              Contact Number
+            </label>
+            <input
+              id="edit-phone"
+              type="tel"
+              required
+              value={editForm.contactNumber}
+              onChange={(e) => setEditForm({ ...editForm, contactNumber: e.target.value })}
+              className={`mt-1 ${UI.input}`}
+            />
+          </div>
+          <div>
+            <label htmlFor="edit-email" className="block text-xs font-medium text-[#172E23]">
+              Email Address
+            </label>
+            <input
+              id="edit-email"
+              type="email"
+              required
+              value={editForm.email}
+              onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+              className={`mt-1 ${UI.input}`}
+            />
+          </div>
+          <div>
+            <label htmlFor="edit-interest" className="block text-xs font-medium text-[#172E23]">
+              Primary Interest Area
+            </label>
+            <CustomSelect
+              id="edit-interest"
+              aria-label="Primary Interest Area"
+              value={editForm.interestArea}
+              onValueChange={(val) => setEditForm({ ...editForm, interestArea: val })}
+              options={INTEREST_AREAS.map((area) => ({ value: area, label: area }))}
+              className="mt-1 w-full"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <PsgcAddressSelector
+              idPrefix="edit-member"
+              compact
+              value={{
+                province: editForm.province,
+                municipality: editForm.municipality,
+                barangay: editForm.barangay,
+                provinceCode: editForm.provinceCode,
+                cityCode: editForm.cityCode,
+                barangayCode: editForm.barangayCode,
+                addressDetails: editForm.addressDetails,
+                manualAddressFallback: editForm.manualAddressFallback,
+              }}
+              onChange={(next) =>
+                setEditForm((prev) => ({
+                  ...prev,
+                  province: next.province,
+                  municipality: next.municipality,
+                  barangay: next.barangay,
+                  provinceCode: next.provinceCode || "",
+                  cityCode: next.cityCode || "",
+                  barangayCode: next.barangayCode || "",
+                  addressDetails: next.addressDetails || "",
+                  manualAddressFallback: Boolean(next.manualAddressFallback),
+                }))
+              }
+            />
+          </div>
+          <div>
+            <label htmlFor="edit-em-name" className="block text-xs font-medium text-[#172E23]">
+              Emergency Contact Name
+            </label>
+            <input
+              id="edit-em-name"
+              type="text"
+              value={editForm.emergencyContactName}
+              onChange={(e) =>
+                setEditForm({ ...editForm, emergencyContactName: e.target.value })
+              }
+              className={`mt-1 ${UI.input}`}
+            />
+          </div>
+          <div>
+            <label htmlFor="edit-em-phone" className="block text-xs font-medium text-[#172E23]">
+              Emergency Contact Number
+            </label>
+            <input
+              id="edit-em-phone"
+              type="tel"
+              value={editForm.emergencyContactNumber}
+              onChange={(e) =>
+                setEditForm({ ...editForm, emergencyContactNumber: e.target.value })
+              }
+              className={`mt-1 ${UI.input}`}
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label htmlFor="edit-em-addr" className="block text-xs font-medium text-[#172E23]">
+              Emergency Contact Address
+            </label>
+            <input
+              id="edit-em-addr"
+              type="text"
+              value={editForm.emergencyContactAddress}
+              onChange={(e) =>
+                setEditForm({ ...editForm, emergencyContactAddress: e.target.value })
+              }
+              className={`mt-1 ${UI.input}`}
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2 sm:col-span-2">
+            <button
+              type="button"
+              disabled={editSaving}
+              onClick={() => setEditModalOpen(false)}
+              className={UI.btnSecondary}
+            >
+              Cancel
+            </button>
+            <button type="submit" disabled={editSaving} className={UI.btnPrimary}>
+              {editSaving ? "Saving..." : "Save Changes"}
+            </button>
+          </div>
+        </form>
+      </AdminModal>
+
+      <AdminModal
+        open={recordConsentOpen}
+        onClose={() => !recordConsentBusy && setRecordConsentOpen(false)}
+        title="Record Documented Public Directory Consent"
+        subtitle="Super Admin may only record consent when an eligible adult member has provided documented authorization."
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (recordConsentBusy) return;
+            setRecordConsentBusy(true);
+            setRecordConsentError("");
+            try {
+              const res = await fetch(`/api/admin/members/${memberId}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  action: "record_directory_consent",
+                  basis: consentBasis,
+                  confirmPostWithdrawal,
+                  enableListing: true,
+                }),
+              });
+              const json = await res.json();
+              if (!res.ok) {
+                setRecordConsentError(json.error || "Failed to record consent.");
+                return;
+              }
+              toast.success("Documented public directory consent recorded.");
+              setRecordConsentOpen(false);
+              await loadProfile();
+            } catch {
+              setRecordConsentError("Network error while recording consent.");
+            } finally {
+              setRecordConsentBusy(false);
+            }
+          }}
+          className="space-y-4"
+        >
+          {recordConsentError && (
+            <div className="rounded-xl border border-red-700/30 bg-red-50 p-3 text-xs text-red-800">
+              {recordConsentError}
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="consent-basis"
+              className="block text-xs font-medium text-[#172E23]"
+            >
+              Documented Authorization Basis *
+            </label>
+            <textarea
+              id="consent-basis"
+              required
+              minLength={10}
+              maxLength={300}
+              rows={3}
+              value={consentBasis}
+              onChange={(e) => setConsentBasis(e.target.value)}
+              placeholder="e.g. Signed physical directory opt-in form dated 2026-12-01 filed at Federation Office"
+              className={`mt-1.5 ${UI.textarea}`}
+            />
+          </div>
+
+          {m?.publicDirectoryWithdrawnAt && (
+            <label className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+              <input
+                type="checkbox"
+                required
+                checked={confirmPostWithdrawal}
+                onChange={(e) => setConfirmPostWithdrawal(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-[#172E23]"
+              />
+              <span>
+                This member previously withdrew consent on{" "}
+                {new Date(m.publicDirectoryWithdrawnAt).toLocaleDateString()}. I confirm
+                that new documented authorization has been received from the member.
+              </span>
+            </label>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              disabled={recordConsentBusy}
+              onClick={() => setRecordConsentOpen(false)}
+              className={UI.btnSecondary}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={recordConsentBusy}
+              className={UI.btnPrimary}
+            >
+              {recordConsentBusy ? "Recording..." : "Record Consent"}
+            </button>
           </div>
         </form>
       </AdminModal>

@@ -16,7 +16,7 @@ export interface SiteSettingsMap {
 export const CALAPAN_DEFAULT_SETTINGS: SiteSettingsMap = {
   org_name: "4-H Club Calapan City Federation",
   org_tagline: "Head, Heart, Hands, and Health · Make the Best Better",
-  hero_headline: "Growing Calapan's Next Generation.",
+  hero_headline: "ANGAT KABATAAN, SAKALAPAN!",
   hero_subheadline:
     "Empowering out-of-school and in-school youth across Calapan City through community-based agricultural programs, livelihood projects, and learning by doing.",
   contact_email: "4hcityofcalapan@gmail.com",

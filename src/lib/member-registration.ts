@@ -5,6 +5,10 @@ import {
   findBestDuplicateMatch,
   type DuplicateCandidateInput,
 } from "@/lib/duplicate-detection";
+import { generateUniqueOpaqueDirectorySlug } from "@/lib/public-member-directory";
+import { hasDocumentedDirectoryConsentEvidence } from "@/lib/public-directory-eligibility";
+import { CURRENT_TERMS_VERSION } from "@/lib/membership-consent";
+import { calculateAgeFromBirthDate } from "@/lib/validation";
 
 export class ExactDuplicateError extends Error {
   matchedMemberId: number;
@@ -39,12 +43,22 @@ export class InvalidApprovalStateError extends Error {
 }
 
 export interface CreateMemberInput extends DuplicateCandidateInput {
+  firstName?: string | null;
+  middleName?: string | null;
+  lastName?: string | null;
+  sexAssignedAtBirth?: string | null;
   chapterAffiliationText?: string;
   interestArea: string;
   eligibilityConfirmed?: boolean;
   guardianName?: string | null;
   guardianContact?: string | null;
   guardianConsent?: boolean;
+  emergencyContactName?: string | null;
+  emergencyContactNumber?: string | null;
+  emergencyContactAddress?: string | null;
+  profileImageKey?: string | null;
+  publicDirectoryConsent?: boolean;
+  termsVersion?: string | null;
   approvalStatus?: "pending" | "approved" | "declined";
   adminNotes?: string;
   createdByAdminId?: number;
@@ -104,6 +118,18 @@ export async function approveMemberInTransaction(
   const issuedNumber =
     member.membershipNumber ?? (await allocateMembershipNumber(tx, now));
 
+  const applicantAge = calculateAgeFromBirthDate(member.birthDate);
+  const shouldEnsureDirectorySlug =
+    !member.publicDirectorySlug &&
+    applicantAge !== null &&
+    applicantAge >= 18 &&
+    !member.publicDirectorySuppressed &&
+    hasDocumentedDirectoryConsentEvidence(member);
+
+  const ensuredDirectorySlug = shouldEnsureDirectorySlug
+    ? await generateUniqueOpaqueDirectorySlug(tx)
+    : member.publicDirectorySlug;
+
   const updated = await tx
     .update(schema.members)
     .set({
@@ -112,6 +138,8 @@ export async function approveMemberInTransaction(
       registrationStatus: "submitted",
       approvedAt: now,
       approvedByAdminId: adminId,
+      publicDirectorySlug: ensuredDirectorySlug,
+      ...(shouldEnsureDirectorySlug ? { publicDirectoryUpdatedAt: now } : {}),
       updatedAt: now,
     })
     .where(eq(schema.members.id, memberId))
@@ -211,6 +239,15 @@ export async function registerMemberWithDuplicateCheck(input: CreateMemberInput)
     }
 
     const isFlagged = match.outcome === "possible_duplicate" && match.matchedMemberId;
+    const applicantAge = calculateAgeFromBirthDate(input.birthDate.trim());
+    const canOptInDirectory =
+      Boolean(input.publicDirectoryConsent) &&
+      applicantAge !== null &&
+      applicantAge >= 18;
+    const now = new Date();
+    const initialDirectorySlug = canOptInDirectory
+      ? await generateUniqueOpaqueDirectorySlug(tx)
+      : null;
 
     // Applications NEVER receive an official Membership ID at registration time
     const inserted = await tx
@@ -218,6 +255,9 @@ export async function registerMemberWithDuplicateCheck(input: CreateMemberInput)
       .values({
         membershipNumber: null,
         fullName: input.fullName.trim(),
+        firstName: input.firstName?.trim() || null,
+        middleName: input.middleName?.trim() || null,
+        lastName: input.lastName?.trim() || null,
         email: normalizedEmail,
         contactNumber: input.contactNumber.trim(),
         province: input.province.trim(),
@@ -226,14 +266,35 @@ export async function registerMemberWithDuplicateCheck(input: CreateMemberInput)
         chapterId: resolvedChapterId,
         chapterAffiliationText: input.chapterAffiliationText?.trim() || null,
         birthDate: input.birthDate.trim(),
+        sexAssignedAtBirth: input.sexAssignedAtBirth?.trim() || null,
         interestArea: input.interestArea.trim(),
         eligibilityConfirmed: Boolean(input.eligibilityConfirmed),
         guardianName: input.guardianName?.trim() || null,
         guardianContact: input.guardianContact?.trim() || null,
         guardianConsent: Boolean(input.guardianConsent),
+        emergencyContactName: input.emergencyContactName?.trim() || null,
+        emergencyContactNumber: input.emergencyContactNumber?.trim() || null,
+        emergencyContactAddress: input.emergencyContactAddress?.trim() || null,
+        profileImageKey: null,
+        pendingProfileImageKey: input.profileImageKey ?? null,
+        photoReviewStatus: input.profileImageKey ? "pending" : "none",
+        photoSubmittedAt: input.profileImageKey ? now : null,
+        photoPublicConsent: false,
+        photoUpdatedAt: null,
+        publicDirectorySlug: initialDirectorySlug,
+        publicDirectoryConsent: canOptInDirectory,
+        publicDirectoryConsentAt: canOptInDirectory ? now : null,
+        publicDirectoryWithdrawnAt: null,
+        publicDirectorySuppressed: false,
+        publicDirectoryUpdatedAt: canOptInDirectory ? now : null,
+        publicDirectoryConsentSource: canOptInDirectory ? "registration" : null,
+        publicDirectoryConsentBasis: canOptInDirectory
+          ? "Member opted in during public registration"
+          : null,
         orientationStatus: "pending",
         privacyConsent: true,
-        privacyConsentAt: new Date(),
+        privacyConsentAt: now,
+        termsVersion: input.termsVersion?.trim() || CURRENT_TERMS_VERSION,
         registrationStatus: isFlagged ? "under_review" : "submitted",
         verificationStatus: "unverified",
         approvalStatus: isFlagged

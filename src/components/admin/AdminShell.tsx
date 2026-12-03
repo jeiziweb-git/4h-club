@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   Building2,
   Calendar,
+  CreditCard,
   ExternalLink,
   FileText,
   LayoutDashboard,
@@ -18,12 +19,13 @@ import {
   Users,
 } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
+import { MobileAdminHeader } from "@/components/admin/MobileAdminHeader";
+import { MobileAdminMenu } from "@/components/admin/MobileAdminMenu";
 import {
-  canManageAdminAccounts,
-  canManageResources,
-  canManageWebsiteSettings,
-  getRoleLabel,
-} from "@/lib/roles";
+  ADMIN_NAV_ITEMS,
+  type AdminNavIconKey,
+} from "@/lib/admin-navigation";
+import { getRoleLabel } from "@/lib/roles";
 import { UI } from "@/lib/ui";
 
 export interface AdminShellUser {
@@ -33,77 +35,32 @@ export interface AdminShellUser {
   role: string;
 }
 
-const ADMIN_NAV: Array<{
-  href: string;
-  label: string;
-  match: (pathname: string) => boolean;
-  icon: ReactNode;
-  isVisible?: (role: string) => boolean;
-}> = [
-  {
-    href: "/admin",
-    label: "Overview",
-    match: (p) => p === "/admin",
-    icon: <LayoutDashboard className="h-4 w-4" aria-hidden="true" />,
-  },
-  {
-    href: "/admin/members",
-    label: "Members & IDs",
-    match: (p) => p === "/admin/members" || p.startsWith("/admin/members/"),
-    icon: <Users className="h-4 w-4" aria-hidden="true" />,
-  },
-  {
-    href: "/admin/events",
-    label: "Events",
-    match: (p) => p === "/admin/events" || p.startsWith("/admin/events/"),
-    icon: <Calendar className="h-4 w-4" aria-hidden="true" />,
-  },
-  {
-    href: "/admin/news",
-    label: "News & Articles",
-    match: (p) => p === "/admin/news" || p.startsWith("/admin/news/"),
-    icon: <FileText className="h-4 w-4" aria-hidden="true" />,
-  },
-  {
-    href: "/admin/chapters",
-    label: "Chapters",
-    match: (p) => p === "/admin/chapters" || p.startsWith("/admin/chapters/"),
-    icon: <Building2 className="h-4 w-4" aria-hidden="true" />,
-  },
-  {
-    href: "/admin/organization",
-    label: "Organizational Chart",
-    match: (p) => p === "/admin/organization" || p.startsWith("/admin/organization/"),
-    icon: <Network className="h-4 w-4" aria-hidden="true" />,
-  },
-  {
-    href: "/admin/farms",
-    label: "Farms",
-    match: (p) => p === "/admin/farms" || p.startsWith("/admin/farms/"),
-    icon: <Sprout className="h-4 w-4" aria-hidden="true" />,
-  },
-  {
-    href: "/admin/resources",
-    label: "Resources",
-    match: (p) => p === "/admin/resources" || p.startsWith("/admin/resources/"),
-    icon: <ExternalLink className="h-4 w-4" aria-hidden="true" />,
-    isVisible: (role) => canManageResources(role),
-  },
-  {
-    href: "/admin/settings",
-    label: "Website Settings",
-    match: (p) => p === "/admin/settings" || p.startsWith("/admin/settings/"),
-    icon: <Settings className="h-4 w-4" aria-hidden="true" />,
-    isVisible: (role) => canManageWebsiteSettings(role),
-  },
-  {
-    href: "/admin/accounts",
-    label: "Admin Accounts",
-    match: (p) => p === "/admin/accounts" || p.startsWith("/admin/accounts/"),
-    icon: <Shield className="h-4 w-4" aria-hidden="true" />,
-    isVisible: (role) => canManageAdminAccounts(role),
-  },
-];
+function renderAdminNavIcon(iconKey: AdminNavIconKey): ReactNode {
+  switch (iconKey) {
+    case "overview":
+      return <LayoutDashboard className="h-4 w-4" aria-hidden="true" />;
+    case "members":
+      return <Users className="h-4 w-4" aria-hidden="true" />;
+    case "events":
+      return <Calendar className="h-4 w-4" aria-hidden="true" />;
+    case "news":
+      return <FileText className="h-4 w-4" aria-hidden="true" />;
+    case "chapters":
+      return <Building2 className="h-4 w-4" aria-hidden="true" />;
+    case "organization":
+      return <Network className="h-4 w-4" aria-hidden="true" />;
+    case "farms":
+      return <Sprout className="h-4 w-4" aria-hidden="true" />;
+    case "resources":
+      return <ExternalLink className="h-4 w-4" aria-hidden="true" />;
+    case "settings":
+      return <Settings className="h-4 w-4" aria-hidden="true" />;
+    case "id_template":
+      return <CreditCard className="h-4 w-4" aria-hidden="true" />;
+    case "accounts":
+      return <Shield className="h-4 w-4" aria-hidden="true" />;
+  }
+}
 
 export function AdminShell({
   initialAdmin,
@@ -287,8 +244,15 @@ export function AdminShell({
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F5F4EE] lg:flex-row">
-      {/* Shared Forest-Green Admin Sidebar */}
-      <aside className="w-full border-b border-[#172E23]/15 bg-[#172E23] text-[#F5F4EE] lg:w-64 lg:shrink-0 lg:border-r lg:border-b-0">
+      {/* Mobile Social-Inspired Header */}
+      <MobileAdminHeader
+        pathname={pathname}
+        adminName={profileOverride.name ?? admin.name}
+        avatarUrl={profileOverride.avatarUrl}
+      />
+
+      {/* Shared Forest-Green Desktop Admin Sidebar */}
+      <aside className="hidden bg-[#172E23] text-[#F5F4EE] lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:border-r lg:border-[#172E23]/15">
         <div className="flex items-center justify-between border-b border-[#F5F4EE]/15 px-5 py-4">
           <Link href="/admin" className="flex items-center gap-2.5">
             <BrandMark className="h-8 w-8 rounded-full border border-[#F5F4EE]/25" />
@@ -309,9 +273,9 @@ export function AdminShell({
 
         <nav
           aria-label="Admin Portal navigation"
-          className="flex gap-1.5 overflow-x-auto p-3 lg:flex-col lg:gap-1.5 lg:p-3"
+          className="flex flex-col gap-1.5 p-3"
         >
-          {ADMIN_NAV.filter((item) => !item.isVisible || item.isVisible(admin.role)).map((item) => {
+          {ADMIN_NAV_ITEMS.filter((item) => !item.isVisible || item.isVisible(admin.role)).map((item) => {
             const isActive = item.match(pathname);
             return (
               <Link
@@ -324,7 +288,7 @@ export function AdminShell({
                     : "text-[#F5F4EE]/85 hover:bg-white/10"
                 }`}
               >
-                {item.icon}
+                {renderAdminNavIcon(item.iconKey)}
                 <span>{item.label}</span>
               </Link>
             );
@@ -379,7 +343,16 @@ export function AdminShell({
         </div>
       </aside>
 
-      <main className="min-w-0 flex-1 p-5 sm:p-8">{children}</main>
+      <main className="min-w-0 flex-1 px-4 pt-2 pb-24 sm:px-6 lg:p-8">{children}</main>
+
+      <MobileAdminMenu
+        pathname={pathname}
+        adminName={profileOverride.name ?? admin.name}
+        adminRole={admin.role}
+        avatarUrl={profileOverride.avatarUrl}
+        renderIcon={renderAdminNavIcon}
+        onLogout={handleLogout}
+      />
     </div>
   );
 }

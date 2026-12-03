@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Instrument_Sans, Newsreader } from "next/font/google";
+import { ToastProvider } from "@/components/ui/toast";
 import "./globals.css";
 
 const instrumentSans = Instrument_Sans({
@@ -36,6 +37,7 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col bg-[#F7F6F0] text-[#202923] font-sans">
         {children}
+        <ToastProvider />
       </body>
     </html>
   );

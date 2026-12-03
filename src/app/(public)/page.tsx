@@ -148,8 +148,15 @@ export default async function HomePage() {
             {settings.org_name} &middot; Calapan City, Oriental Mindoro
           </p>
           <div className="mt-4 grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-end">
-            <h1 className="display-hero font-semibold text-white lg:col-span-8">
-              {settings.hero_headline}
+            <h1 className="display-hero font-semibold tracking-tight text-white lg:col-span-8">
+              {settings.hero_headline === "ANGAT KABATAAN, SAKALAPAN!" ? (
+                <>
+                  ANGAT KABATAAN,
+                  <br className="hidden sm:inline" /> SAKALAPAN!
+                </>
+              ) : (
+                settings.hero_headline
+              )}
             </h1>
 
             <div className="flex flex-col gap-6 lg:col-span-4 lg:pb-2">

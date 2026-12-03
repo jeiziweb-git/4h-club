@@ -1,8 +1,20 @@
 import crypto from "crypto";
 import { createClient } from "@supabase/supabase-js";
-import { detectImageType, MAX_IMAGE_BYTES } from "@/lib/media-storage";
+import {
+  optimizeImageBuffer,
+  type ImageOptimizationPreset,
+} from "@/lib/image-optimization";
+import { MAX_IMAGE_BYTES } from "@/lib/media-storage";
 
 const MEDIA_BUCKET = "media";
+
+export function isSupabaseStorageConfigured(): boolean {
+  const supabaseUrl =
+    process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+  const serviceKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY;
+  return Boolean(supabaseUrl && serviceKey);
+}
 
 function getStorageAdminClient() {
   const supabaseUrl =
@@ -25,7 +37,28 @@ function getStorageAdminClient() {
 export async function uploadPrivateAdminAvatar(
   adminId: number,
   file: File
-): Promise<{ key: string; mime: string; size: number }> {
+): Promise<{ key: string; mime: string; size: number; width: number; height: number }> {
+  return uploadImageToStorage(`admin-avatars/${adminId}`, file, "admin_avatar");
+}
+
+export async function uploadIdTemplateBackground(
+  side: "front" | "back",
+  file: File
+): Promise<{ key: string; mime: string; size: number; width: number; height: number }> {
+  return uploadImageToStorage(`id-templates/${side}`, file, "id_template_background");
+}
+
+export async function uploadMemberProfilePhoto(
+  file: File
+): Promise<{ key: string; mime: string; size: number; width: number; height: number }> {
+  return uploadImageToStorage("member-photos", file, "member_photo");
+}
+
+async function uploadImageToStorage(
+  folder: string,
+  file: File,
+  preset: ImageOptimizationPreset
+): Promise<{ key: string; mime: string; size: number; width: number; height: number }> {
   if (!file || typeof file.arrayBuffer !== "function") {
     throw new Error("NO_FILE");
   }
@@ -36,17 +69,14 @@ export async function uploadPrivateAdminAvatar(
     throw new Error("FILE_TOO_LARGE");
   }
 
-  const buffer = Buffer.from(await file.arrayBuffer());
-  const detected = detectImageType(buffer);
-  if (!detected) {
-    throw new Error("UNSUPPORTED_TYPE");
-  }
+  const rawBuffer = Buffer.from(await file.arrayBuffer());
+  const optimized = await optimizeImageBuffer(rawBuffer, preset);
 
   const client = getStorageAdminClient();
-  const key = `admin-avatars/${adminId}/${crypto.randomUUID()}.${detected.ext}`;
+  const key = `${folder}/${crypto.randomUUID()}.${optimized.ext}`;
 
-  const { error } = await client.storage.from(MEDIA_BUCKET).upload(key, buffer, {
-    contentType: detected.mime,
+  const { error } = await client.storage.from(MEDIA_BUCKET).upload(key, optimized.buffer, {
+    contentType: optimized.mime,
     upsert: false,
   });
 
@@ -54,7 +84,13 @@ export async function uploadPrivateAdminAvatar(
     throw new Error(`STORAGE_UPLOAD_FAILED: ${error.message}`);
   }
 
-  return { key, mime: detected.mime, size: buffer.length };
+  return {
+    key,
+    mime: optimized.mime,
+    size: optimized.optimizedSize,
+    width: optimized.width,
+    height: optimized.height,
+  };
 }
 
 export async function downloadPrivateStorageObject(

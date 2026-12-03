@@ -7,7 +7,7 @@ import { getDb, schema } from "@/db";
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 const MEDIA_DIR = path.join(process.cwd(), ".data", "media");
-const SAFE_KEY_REGEX = /^[mf]_[a-f0-9-]+\.(jpg|png|webp)$/i;
+const SAFE_KEY_REGEX = /^(?:[mf]_[a-f0-9-]+|member-photos\/[a-f0-9-]+)\.(jpg|png|webp)$/i;
 
 export type DetectedImageType = {
   ext: "jpg" | "png" | "webp";
@@ -83,18 +83,19 @@ export async function saveUploadedImage(
     throw new Error("FILE_TOO_LARGE");
   }
 
-  const buffer = Buffer.from(await file.arrayBuffer());
-  const detected = detectImageType(buffer);
-  if (!detected) {
-    throw new Error("UNSUPPORTED_TYPE");
-  }
+  const rawBuffer = Buffer.from(await file.arrayBuffer());
+  const { optimizeImageBuffer } = await import("@/lib/image-optimization");
+  const optimized = await optimizeImageBuffer(
+    rawBuffer,
+    prefix === "f" ? "farm_gallery" : "member_photo"
+  );
 
   fs.mkdirSync(MEDIA_DIR, { recursive: true });
-  const key = `${prefix}_${crypto.randomUUID()}.${detected.ext}`;
+  const key = `${prefix}_${crypto.randomUUID()}.${optimized.ext}`;
   const fullPath = path.join(MEDIA_DIR, key);
-  fs.writeFileSync(fullPath, buffer);
+  fs.writeFileSync(fullPath, optimized.buffer);
 
-  return { key, mime: detected.mime, size: buffer.length };
+  return { key, mime: optimized.mime, size: optimized.optimizedSize };
 }
 
 export function readMediaFile(key: string): Buffer | null {

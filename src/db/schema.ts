@@ -10,6 +10,7 @@ import {
   index,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import type { IdTemplateConfig } from "@/lib/id-template";
 
 export interface FarmOffering {
   name: string;
@@ -67,6 +68,9 @@ export const members = pgTable(
     id: serial("id").primaryKey(),
     membershipNumber: text("membership_number").unique(),
     fullName: text("full_name").notNull(),
+    firstName: text("first_name"),
+    middleName: text("middle_name"),
+    lastName: text("last_name"),
     email: text("email").notNull(),
     contactNumber: text("contact_number").notNull(),
     province: text("province").notNull(),
@@ -77,14 +81,19 @@ export const members = pgTable(
     }),
     chapterAffiliationText: text("chapter_affiliation_text"),
     birthDate: text("birth_date").notNull(),
+    sexAssignedAtBirth: text("sex_assigned_at_birth"),
     interestArea: text("interest_area").notNull(),
     eligibilityConfirmed: boolean("eligibility_confirmed").notNull().default(false),
     guardianName: text("guardian_name"),
     guardianContact: text("guardian_contact"),
     guardianConsent: boolean("guardian_consent").notNull().default(false),
+    emergencyContactName: text("emergency_contact_name"),
+    emergencyContactNumber: text("emergency_contact_number"),
+    emergencyContactAddress: text("emergency_contact_address"),
     orientationStatus: text("orientation_status").notNull().default("pending"), // pending | attended
     privacyConsent: boolean("privacy_consent").notNull().default(false),
     privacyConsentAt: timestamp("privacy_consent_at", { withTimezone: true }).notNull().defaultNow(),
+    termsVersion: text("terms_version"),
     registrationStatus: text("registration_status").notNull().default("submitted"), // submitted | under_review | archived
     verificationStatus: text("verification_status").notNull().default("unverified"), // unverified | email_verified
     approvalStatus: text("approval_status").notNull().default("pending"), // pending | approved | declined
@@ -106,8 +115,28 @@ export const members = pgTable(
     }),
     duplicateOfMemberId: integer("duplicate_of_member_id"),
     profileImageKey: text("profile_image_key"),
+    pendingProfileImageKey: text("pending_profile_image_key"),
+    photoReviewStatus: text("photo_review_status").notNull().default("none"), // none | pending | approved | rejected
+    photoReviewNotes: text("photo_review_notes"),
+    photoSubmittedAt: timestamp("photo_submitted_at", { withTimezone: true }),
+    photoReviewedAt: timestamp("photo_reviewed_at", { withTimezone: true }),
+    photoReviewedByAdminId: integer("photo_reviewed_by_admin_id").references(() => adminUsers.id, {
+      onDelete: "set null",
+    }),
     photoPublicConsent: boolean("photo_public_consent").notNull().default(false),
     photoUpdatedAt: timestamp("photo_updated_at", { withTimezone: true }),
+    publicDirectorySlug: text("public_directory_slug").unique(),
+    publicDirectoryConsent: boolean("public_directory_consent").notNull().default(false),
+    publicDirectoryConsentAt: timestamp("public_directory_consent_at", { withTimezone: true }),
+    publicDirectoryWithdrawnAt: timestamp("public_directory_withdrawn_at", { withTimezone: true }),
+    publicDirectorySuppressed: boolean("public_directory_suppressed").notNull().default(false),
+    publicDirectoryUpdatedAt: timestamp("public_directory_updated_at", { withTimezone: true }),
+    publicDirectoryConsentSource: text("public_directory_consent_source"),
+    publicDirectoryConsentBasis: text("public_directory_consent_basis"),
+    publicDirectoryRecordedByAdminId: integer("public_directory_recorded_by_admin_id").references(
+      () => adminUsers.id,
+      { onDelete: "set null" }
+    ),
     otpCodeHash: text("otp_code_hash"),
     otpExpiresAt: timestamp("otp_expires_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -286,6 +315,8 @@ export const farmMemberLinks = pgTable(
       .references(() => members.id, { onDelete: "cascade" }),
     relationshipType: text("relationship_type").notNull().default("steward"), // owner | steward | member_affiliated
     isPrimary: boolean("is_primary").notNull().default(false),
+    isVerified: boolean("is_verified").notNull().default(false),
+    publicConsent: boolean("public_consent").notNull().default(false),
     notes: text("notes"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -430,4 +461,23 @@ export const organizationOfficerAssignments = pgTable(
     index("org_assignments_position_idx").on(table.positionId, table.status),
     index("org_assignments_member_idx").on(table.memberId, table.status),
   ]
+);
+
+export const membershipIdTemplates = pgTable(
+  "membership_id_templates",
+  {
+    id: serial("id").primaryKey(),
+    name: text("name").notNull().default("Official 4-H Membership ID"),
+    status: text("status").notNull().default("draft"), // draft | active
+    frontBackgroundKey: text("front_background_key"),
+    backBackgroundKey: text("back_background_key"),
+    config: jsonb("config").$type<IdTemplateConfig>().notNull(),
+    updatedByAdminId: integer("updated_by_admin_id").references(() => adminUsers.id, {
+      onDelete: "set null",
+    }),
+    activatedAt: timestamp("activated_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex("membership_id_templates_status_idx").on(table.status)]
 );

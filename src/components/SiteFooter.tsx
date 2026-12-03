@@ -180,13 +180,39 @@ export function SiteFooter({
                 </Link>
               </li>
             </ul>
+
+            <h2 className="mt-6 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#C5A168]">
+              Legal &amp; Privacy
+            </h2>
+            <ul className="mt-3 space-y-2 text-sm text-[#F5F4EE]/85">
+              <li>
+                <Link href="/terms" className="hover:text-white hover:underline">
+                  Terms of Use
+                </Link>
+              </li>
+              <li>
+                <Link href="/privacy" className="hover:text-white hover:underline">
+                  Privacy Policy
+                </Link>
+              </li>
+            </ul>
           </div>
         </div>
 
         {/* Bottom Legal Bar */}
         <div className="flex flex-col items-start justify-between gap-4 border-t border-[#F5F4EE]/15 pt-6 text-xs text-[#F5F4EE]/60 sm:flex-row sm:items-center">
           <p>&copy; {new Date().getFullYear()} {settings.org_name}. All rights reserved.</p>
-          <p>Privacy &middot; Membership Consent &middot; Head, Heart, Hands, Health</p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <Link href="/terms" className="hover:text-white hover:underline">
+              Terms of Use
+            </Link>
+            <span aria-hidden="true">&middot;</span>
+            <Link href="/privacy" className="hover:text-white hover:underline">
+              Privacy Policy
+            </Link>
+            <span aria-hidden="true">&middot;</span>
+            <span>Head, Heart, Hands, Health</span>
+          </div>
         </div>
       </div>
     </footer>

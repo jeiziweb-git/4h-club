@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from "react";
 import {
+  ChevronDown,
+  ChevronRight,
   CornerDownRight,
   History,
   Network,
@@ -10,6 +12,11 @@ import {
   UserMinus,
   UserPlus,
 } from "lucide-react";
+import {
+  MobileRecordRow,
+  MobileRowActionMenu,
+  type MobileRowActionItem,
+} from "@/components/admin/MobileManagementPrimitives";
 import { MemberAvatar } from "@/components/ui/MemberAvatar";
 
 export interface OrgChartNodeData {
@@ -212,48 +219,216 @@ function DesktopTreeBranch({
   );
 }
 
-function OutlineList({
+function buildNodeActions(
+  node: OrgChartNodeData,
+  {
+    onEditPosition,
+    onAssignOfficer,
+    onRemoveOfficer,
+    onViewHistory,
+  }: {
+    onEditPosition?: (node: OrgChartNodeData) => void;
+    onAssignOfficer?: (node: OrgChartNodeData) => void;
+    onRemoveOfficer?: (node: OrgChartNodeData) => void;
+    onViewHistory?: (node: OrgChartNodeData) => void;
+  }
+): MobileRowActionItem[] {
+  const isVacant = !node.officerName;
+  const isInactive = node.isActive === false;
+  const actions: MobileRowActionItem[] = [];
+
+  if (onEditPosition) {
+    actions.push({
+      label: "Edit Position",
+      onClick: () => onEditPosition(node),
+    });
+  }
+  if (!isInactive && onAssignOfficer) {
+    actions.push({
+      label: isVacant ? "Assign Officer" : "Replace Officer",
+      onClick: () => onAssignOfficer(node),
+      tone: "primary",
+    });
+  }
+  if (!isVacant && node.assignmentId && onRemoveOfficer) {
+    actions.push({
+      label: "Remove Officer",
+      onClick: () => onRemoveOfficer(node),
+      tone: "danger",
+    });
+  }
+  if (onViewHistory) {
+    actions.push({
+      label: "View History",
+      onClick: () => onViewHistory(node),
+    });
+  }
+
+  return actions;
+}
+
+function MobileTreeBranch({
   nodes,
   depth = 0,
   editable,
   highlightedPositionId,
+  collapsedIds,
+  onToggleExpand,
   onEditPosition,
   onAssignOfficer,
   onRemoveOfficer,
+  onViewHistory,
 }: {
   nodes: TreeNode[];
   depth?: number;
   editable?: boolean;
   highlightedPositionId?: number | null;
+  collapsedIds: Set<number>;
+  onToggleExpand: (id: number) => void;
   onEditPosition?: (node: OrgChartNodeData) => void;
   onAssignOfficer?: (node: OrgChartNodeData) => void;
   onRemoveOfficer?: (node: OrgChartNodeData) => void;
+  onViewHistory?: (node: OrgChartNodeData) => void;
 }) {
   return (
-    <ul className={depth > 0 ? "mt-3 space-y-3 border-l-2 border-[#172E23]/15 pl-4" : "space-y-4"}>
-      {nodes.map((node) => (
-        <li key={node.id}>
-          <PositionCard
-            node={node}
+    <ul className={depth === 0 ? "space-y-2.5" : "mt-1.5 space-y-1.5"}>
+      {nodes.map((node, index) => {
+        const isLast = index === nodes.length - 1;
+        const isVacant = !node.officerName;
+        const isInactive = node.isActive === false;
+        const highlighted = highlightedPositionId === node.id;
+        const hasChildren = node.children.length > 0;
+        const isCollapsed = collapsedIds.has(node.id);
+        const actions = editable
+          ? buildNodeActions(node, {
+              onEditPosition,
+              onAssignOfficer,
+              onRemoveOfficer,
+              onViewHistory,
+            })
+          : [];
+
+        const rowContent = (
+          <div
+            id={`org-pos-${node.id}`}
+            className={`flex min-h-[68px] w-full items-center gap-2.5 rounded-xl border px-3 py-2 transition-colors ${
+              highlighted
+                ? "border-[#172E23] bg-[#DCEB97]/35 ring-2 ring-[#172E23]"
+                : isInactive
+                  ? "border-[#172E23]/12 bg-[#F5F4EE]/80 opacity-75"
+                  : "border-[#172E23]/15 bg-white"
+            }`}
+          >
+            <MemberAvatar
+              src={node.officerPhotoUrl}
+              name={node.officerName}
+              vacant={isVacant}
+              size="md"
+            />
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <p className="min-w-0 flex-1 truncate text-[11px] font-semibold uppercase tracking-[0.08em] text-[#828D6C]">
+                  {node.title}
+                </p>
+                <span
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    isInactive
+                      ? "bg-[#202520]/10 text-[#202520]/70"
+                      : isVacant
+                        ? "bg-[#F5F4EE] text-[#828D6C]"
+                        : "bg-[#DCEB97] text-[#172E23]"
+                  }`}
+                >
+                  {isInactive ? "Inactive" : isVacant ? "Vacant" : "Assigned"}
+                </span>
+              </div>
+
+              <p
+                className={`mt-0.5 truncate text-sm font-semibold ${
+                  isVacant ? "italic text-[#828D6C]" : "text-[#172E23]"
+                }`}
+              >
+                {node.officerName || "Vacant / Unassigned"}
+              </p>
+
+              {(node.termLabel || node.startDate) && (
+                <p className="truncate text-[11px] text-[#202520]/65">
+                  {node.termLabel || `Since ${node.startDate}`}
+                </p>
+              )}
+            </div>
+
+            {hasChildren && (
+              <button
+                type="button"
+                onClick={() => onToggleExpand(node.id)}
+                aria-expanded={!isCollapsed}
+                aria-label={`${isCollapsed ? "Expand" : "Collapse"} ${node.title} sub-positions`}
+                className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-full border border-[#172E23]/15 bg-[#F5F4EE]/70 px-2 text-[11px] font-medium text-[#172E23] transition-colors hover:bg-[#F5F4EE]"
+              >
+                <span>{node.children.length}</span>
+                {isCollapsed ? (
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </button>
+            )}
+
+            {editable && actions.length > 0 && (
+              <MobileRowActionMenu recordTitle={node.title} items={actions} />
+            )}
+          </div>
+        );
+
+        const childBlock = hasChildren && !isCollapsed && (
+          <MobileTreeBranch
+            nodes={node.children}
+            depth={depth + 1}
             editable={editable}
-            highlighted={highlightedPositionId === node.id}
+            highlightedPositionId={highlightedPositionId}
+            collapsedIds={collapsedIds}
+            onToggleExpand={onToggleExpand}
             onEditPosition={onEditPosition}
             onAssignOfficer={onAssignOfficer}
             onRemoveOfficer={onRemoveOfficer}
+            onViewHistory={onViewHistory}
           />
-          {node.children.length > 0 && (
-            <OutlineList
-              nodes={node.children}
-              depth={depth + 1}
-              editable={editable}
-              highlightedPositionId={highlightedPositionId}
-              onEditPosition={onEditPosition}
-              onAssignOfficer={onAssignOfficer}
-              onRemoveOfficer={onRemoveOfficer}
+        );
+
+        if (depth === 0) {
+          return (
+            <li key={node.id}>
+              {rowContent}
+              {childBlock}
+            </li>
+          );
+        }
+
+        const compactIndent = depth > 4;
+        return (
+          <li
+            key={node.id}
+            className={`relative ${compactIndent ? "pl-2" : "pl-3.5"}`}
+          >
+            <span
+              aria-hidden="true"
+              className={`absolute top-0 left-0 w-px bg-[#172E23]/20 ${
+                isLast ? "h-8" : "bottom-0"
+              }`}
             />
-          )}
-        </li>
-      ))}
+            <span
+              aria-hidden="true"
+              className={`absolute top-8 left-0 h-px bg-[#172E23]/20 ${
+                compactIndent ? "w-2" : "w-3.5"
+              }`}
+            />
+            {rowContent}
+            {childBlock}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -297,8 +472,68 @@ function OrgChartTable({
   onViewHistory?: (node: OrgChartNodeData) => void;
 }) {
   return (
-    <div className="overflow-x-auto rounded-2xl border border-[#172E23]/12 bg-white">
-      <table className="w-full min-w-[720px] text-left text-sm">
+    <>
+      {/* Mobile Compact Table Rows */}
+      <div className="divide-y divide-[#172E23]/10 overflow-hidden rounded-2xl border border-[#172E23]/12 bg-white md:hidden">
+        {rows.map(({ node, depth, parentTitle }) => {
+          const isVacant = !node.officerName;
+          const isInactive = node.isActive === false;
+          const actions = editable
+            ? buildNodeActions(node, {
+                onEditPosition,
+                onAssignOfficer,
+                onRemoveOfficer,
+                onViewHistory,
+              })
+            : undefined;
+
+          return (
+            <MobileRecordRow
+              key={node.id}
+              leading={
+                <MemberAvatar
+                  src={node.officerPhotoUrl}
+                  name={node.officerName}
+                  vacant={isVacant}
+                  size="md"
+                />
+              }
+              title={
+                <span className="inline-flex items-center gap-1.5">
+                  {depth > 0 && (
+                    <CornerDownRight
+                      className="h-3.5 w-3.5 shrink-0 text-[#828D6C]"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="truncate">{node.title}</span>
+                </span>
+              }
+              badge={
+                <span
+                  className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    isInactive
+                      ? "bg-[#202520]/10 text-[#202520]/70"
+                      : isVacant
+                        ? "bg-[#F5F4EE] text-[#828D6C]"
+                        : "bg-[#DCEB97] text-[#172E23]"
+                  }`}
+                >
+                  {isInactive ? "Inactive" : isVacant ? "Vacant" : "Assigned"}
+                </span>
+              }
+              meta={`${node.officerName || "Vacant / Unassigned"}${
+                parentTitle ? ` · Reports to ${parentTitle}` : ""
+              }`}
+              actions={actions}
+            />
+          );
+        })}
+      </div>
+
+      {/* Desktop Table */}
+      <div className="hidden overflow-x-auto rounded-2xl border border-[#172E23]/12 bg-white md:block">
+        <table className="w-full min-w-[720px] text-left text-sm">
         <thead className="border-b border-[#172E23]/12 bg-[#F5F4EE] text-xs uppercase tracking-[0.08em] text-[#828D6C]">
           <tr>
             <th scope="col" className="px-4 py-3 font-semibold">
@@ -462,7 +697,8 @@ function OrgChartTable({
           })}
         </tbody>
       </table>
-    </div>
+      </div>
+    </>
   );
 }
 
@@ -470,6 +706,8 @@ export function OrgChartViewer({
   nodes,
   editable = false,
   highlightedPositionId = null,
+  viewMode: controlledViewMode,
+  onViewModeChange,
   onEditPosition,
   onAssignOfficer,
   onRemoveOfficer,
@@ -478,14 +716,31 @@ export function OrgChartViewer({
   nodes: OrgChartNodeData[];
   editable?: boolean;
   highlightedPositionId?: number | null;
+  viewMode?: "chart" | "list";
+  onViewModeChange?: (mode: "chart" | "list") => void;
   onEditPosition?: (node: OrgChartNodeData) => void;
   onAssignOfficer?: (node: OrgChartNodeData) => void;
   onRemoveOfficer?: (node: OrgChartNodeData) => void;
   onViewHistory?: (node: OrgChartNodeData) => void;
 }) {
-  const [viewMode, setViewMode] = useState<"chart" | "list">("chart");
+  const [internalViewMode, setInternalViewMode] = useState<"chart" | "list">("chart");
+  const [collapsedIds, setCollapsedIds] = useState<Set<number>>(() => new Set());
+  const viewMode = controlledViewMode ?? internalViewMode;
+  const setViewMode = onViewModeChange ?? setInternalViewMode;
   const forest = useMemo(() => buildForest(nodes), [nodes]);
   const flatRows = useMemo(() => flattenForest(forest), [forest]);
+
+  const handleToggleExpand = (id: number) => {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
 
   if (nodes.length === 0) {
     return (
@@ -497,7 +752,7 @@ export function OrgChartViewer({
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
+      <div className={onViewModeChange ? "hidden justify-end lg:flex" : "flex justify-end"}>
         <div
           role="group"
           aria-label="Organizational chart view mode"
@@ -559,15 +814,18 @@ export function OrgChartViewer({
             </div>
           </div>
 
-          {/* Mobile responsive indented hierarchy (zero horizontal overflow) */}
-          <div className="rounded-2xl border border-[#172E23]/12 bg-[#F5F4EE]/60 p-4 lg:hidden">
-            <OutlineList
+          {/* Mobile compact hierarchical tree (zero horizontal overflow) */}
+          <div className="rounded-2xl border border-[#172E23]/12 bg-[#F5F4EE]/55 p-2.5 lg:hidden">
+            <MobileTreeBranch
               nodes={forest}
               editable={editable}
               highlightedPositionId={highlightedPositionId}
+              collapsedIds={collapsedIds}
+              onToggleExpand={handleToggleExpand}
               onEditPosition={onEditPosition}
               onAssignOfficer={onAssignOfficer}
               onRemoveOfficer={onRemoveOfficer}
+              onViewHistory={onViewHistory}
             />
           </div>
         </>

@@ -6,6 +6,7 @@ import { requireAdminSession } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { suspendInvalidOfficerAssignmentsForMember } from "@/lib/org-chart";
 import { adminCreateMemberSchema } from "@/lib/validation";
+import { resolveAndValidatePsgcAddress } from "@/lib/psgc";
 import { DailyMembershipLimitError } from "@/lib/membership-number";
 import {
   approveMemberInTransaction,
@@ -111,6 +112,13 @@ export async function GET(request: Request) {
           archiveReason: schema.members.archiveReason,
           duplicateOfMemberId: schema.members.duplicateOfMemberId,
           profileImageKey: schema.members.profileImageKey,
+          publicDirectorySlug: schema.members.publicDirectorySlug,
+          publicDirectoryConsent: schema.members.publicDirectoryConsent,
+          publicDirectoryConsentAt: schema.members.publicDirectoryConsentAt,
+          publicDirectoryConsentSource: schema.members.publicDirectoryConsentSource,
+          publicDirectoryConsentBasis: schema.members.publicDirectoryConsentBasis,
+          publicDirectoryWithdrawnAt: schema.members.publicDirectoryWithdrawnAt,
+          publicDirectorySuppressed: schema.members.publicDirectorySuppressed,
           createdAt: schema.members.createdAt,
         })
         .from(schema.members)
@@ -681,17 +689,32 @@ export async function POST(request: Request) {
       );
     }
 
+    const addressCheck = await resolveAndValidatePsgcAddress(parsed.data);
+    if (!addressCheck.ok) {
+      return NextResponse.json({ error: addressCheck.error }, { status: 400 });
+    }
+
     const { member, flagged } = await registerMemberWithDuplicateCheck({
       fullName: parsed.data.fullName,
+      firstName: parsed.data.firstName ?? null,
+      middleName: parsed.data.middleName ?? null,
+      lastName: parsed.data.lastName ?? null,
       email: parsed.data.email,
       contactNumber: parsed.data.contactNumber,
-      province: parsed.data.province,
-      municipality: parsed.data.municipality,
-      barangay: parsed.data.barangay,
+      province: addressCheck.province,
+      municipality: addressCheck.municipality,
+      barangay: addressCheck.barangay,
       chapterId: parsed.data.chapterId ?? null,
       chapterAffiliationText: parsed.data.chapterAffiliationText,
       birthDate: parsed.data.birthDate,
+      sexAssignedAtBirth: parsed.data.sexAssignedAtBirth ?? null,
       interestArea: parsed.data.interestArea,
+      guardianName: parsed.data.guardianName ?? null,
+      guardianContact: parsed.data.guardianContact ?? null,
+      guardianConsent: parsed.data.guardianConsent ?? false,
+      emergencyContactName: parsed.data.emergencyContactName ?? null,
+      emergencyContactNumber: parsed.data.emergencyContactNumber ?? null,
+      emergencyContactAddress: parsed.data.emergencyContactAddress ?? null,
       approvalStatus: parsed.data.approvalStatus,
       adminNotes: parsed.data.adminNotes,
       createdByAdminId: admin.adminId,

@@ -1,23 +1,41 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Download, Lock, Printer, ShieldCheck, User } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
+import { IdCardPreview } from "@/components/id-card/IdCardRenderer";
+import { StatusBadge } from "@/components/ui/badge";
+import { MemberIdPhotoUploader } from "@/components/ui/MemberIdPhotoUploader";
+import { toast } from "@/components/ui/toast";
+import { downloadIdCardSidePng } from "@/lib/id-card-canvas";
+import type { IdCardMemberData, IdTemplateRecord } from "@/lib/id-template";
 import { UI } from "@/lib/ui";
+import { formatConsentSourceLabel } from "@/lib/membership-consent";
 
-interface DigitalIdCardData {
-  membershipNumber: string;
-  fullName: string;
+interface DigitalIdCardData extends IdCardMemberData {
   province: string;
   municipality: string;
-  chapterName: string;
   interestArea: string;
   registrationStatus: string;
   verificationStatus: string;
   approvalStatus: string;
   createdAt: string;
-  qrDataUrl: string;
+  pendingPhotoUrl?: string | null;
+  photoReviewStatus?: string;
+  photoReviewNotes?: string | null;
+  photoSubmittedAt?: string | null;
+  isAdult?: boolean;
+  publicDirectoryConsent?: boolean;
+  publicDirectorySlug?: string | null;
+  publicDirectorySuppressed?: boolean;
+  publicDirectoryConsentAt?: string | null;
+  publicDirectoryConsentSource?: string | null;
+  publicDirectoryWithdrawnAt?: string | null;
+  publicDirectoryUpdatedAt?: string | null;
+  termsVersion?: string | null;
+  activeTemplate?: IdTemplateRecord | null;
 }
 
 interface PublicVerifyResult {
@@ -42,6 +60,10 @@ export function DigitalIdClient() {
   const [loading, setLoading] = useState(false);
   const [card, setCard] = useState<DigitalIdCardData | null>(null);
   const [publicVerify, setPublicVerify] = useState<PublicVerifyResult | null>(null);
+  const [cardSide, setCardSide] = useState<"front" | "back">("front");
+  const [downloadingSide, setDownloadingSide] = useState<"front" | "back" | null>(null);
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const [directoryUpdating, setDirectoryUpdating] = useState(false);
 
   async function refreshSession() {
     try {
@@ -137,6 +159,20 @@ export function DigitalIdClient() {
     setCard(null);
     setOtp("");
     setStep("request");
+  }
+
+  async function handleDownloadTemplatePng(side: "front" | "back") {
+    if (!card?.activeTemplate) return;
+    setDownloadingSide(side);
+    try {
+      await downloadIdCardSidePng(
+        card.activeTemplate.config[side],
+        card,
+        `4H-ID-${card.membershipNumber}-${side.toUpperCase()}.png`
+      );
+    } finally {
+      setDownloadingSide(null);
+    }
   }
 
   async function handleDownloadPng() {
@@ -318,6 +354,17 @@ export function DigitalIdClient() {
               >
                 {loading ? "Sending Verification Code..." : "Send Verification Code"}
               </button>
+              <p className="text-center text-xs text-[#738269]">
+                Protected by email OTP verification. Review our{" "}
+                <Link href="/privacy" className="font-semibold text-[#172E23] underline">
+                  Privacy Policy
+                </Link>{" "}
+                and{" "}
+                <Link href="/terms" className="font-semibold text-[#172E23] underline">
+                  Terms of Use
+                </Link>
+                .
+              </p>
             </form>
           ) : (
             <form onSubmit={handleVerifyOtp} className="space-y-5">
@@ -363,14 +410,37 @@ export function DigitalIdClient() {
         <div className="mx-auto max-w-3xl space-y-6">
           <div className="no-print flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-3">
-              <button
-                type="button"
-                onClick={handleDownloadPng}
-                className={UI.btnPrimary}
-              >
-                <Download className="h-4 w-4" aria-hidden="true" />
-                Download PNG
-              </button>
+              {card.activeTemplate ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={downloadingSide !== null}
+                    onClick={() => handleDownloadTemplatePng("front")}
+                    className={UI.btnPrimary}
+                  >
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                    {downloadingSide === "front" ? "Rendering Front..." : "Download Front PNG"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={downloadingSide !== null}
+                    onClick={() => handleDownloadTemplatePng("back")}
+                    className={UI.btnSecondary}
+                  >
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                    {downloadingSide === "back" ? "Rendering Back..." : "Download Back PNG"}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleDownloadPng}
+                  className={UI.btnPrimary}
+                >
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  Download PNG
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => window.print()}
@@ -390,8 +460,51 @@ export function DigitalIdClient() {
             </button>
           </div>
 
-          {/* Institutional Membership ID Card */}
-          <div className="print-card overflow-hidden rounded-2xl border border-[#172E23] bg-white">
+          {card.activeTemplate ? (
+            <div className="space-y-4">
+              <div className="no-print inline-flex rounded-full border border-[#172E23]/15 bg-white p-1">
+                <button
+                  type="button"
+                  onClick={() => setCardSide("front")}
+                  className={
+                    cardSide === "front"
+                      ? "rounded-full bg-[#172E23] px-4 py-1.5 text-xs font-semibold text-white"
+                      : "rounded-full px-4 py-1.5 text-xs font-medium text-[#172E23] hover:bg-[#F5F4EE]"
+                  }
+                >
+                  Front of ID
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCardSide("back")}
+                  className={
+                    cardSide === "back"
+                      ? "rounded-full bg-[#172E23] px-4 py-1.5 text-xs font-semibold text-white"
+                      : "rounded-full px-4 py-1.5 text-xs font-medium text-[#172E23] hover:bg-[#F5F4EE]"
+                  }
+                >
+                  Back of ID
+                </button>
+              </div>
+
+              <div className="print-card space-y-6">
+                <div className={cardSide === "front" ? "block" : "hidden print:block"}>
+                  <IdCardPreview
+                    side={card.activeTemplate.config.front}
+                    member={card}
+                  />
+                </div>
+                <div className={cardSide === "back" ? "block" : "hidden print:block"}>
+                  <IdCardPreview
+                    side={card.activeTemplate.config.back}
+                    member={card}
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            /* Institutional Membership ID Card (Default Fallback) */
+            <div className="print-card overflow-hidden rounded-2xl border border-[#172E23] bg-white">
             <div className="flex items-center justify-between border-b-4 border-[#BD9455] bg-[#18382B] px-6 py-5 text-[#F7F6F0]">
               <div className="flex items-center gap-3.5">
                 <BrandMark className="h-10 w-10 rounded-full border border-[#F7F6F0]/25" />
@@ -485,6 +598,214 @@ export function DigitalIdClient() {
               </span>
             </div>
           </div>
+          )}
+
+          {/* Accountless ID Photo Upload & Review Status */}
+          <section className="no-print rounded-2xl border border-[#172E23]/15 bg-white p-6">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-[#172E23]">
+                  Membership ID Photo
+                </h2>
+                <p className="text-xs text-[#738269]">
+                  {card.profilePhotoUrl
+                    ? "Your approved ID photo is active on your Digital Membership ID."
+                    : "No approved ID photo on file yet. Upload a portrait photo for admin review."}
+                </p>
+              </div>
+              {card.photoReviewStatus && card.photoReviewStatus !== "none" && (
+                <StatusBadge
+                  status={card.photoReviewStatus}
+                  label={
+                    card.photoReviewStatus === "pending"
+                      ? "Pending Review"
+                      : card.photoReviewStatus === "approved"
+                        ? "Photo Approved"
+                        : "Photo Rejected"
+                  }
+                />
+              )}
+            </div>
+
+            {card.photoReviewStatus === "rejected" && card.photoReviewNotes && (
+              <div className="mb-4 rounded-xl border border-red-700/25 bg-red-50 p-3 text-xs text-red-800">
+                <strong>Previous submission rejected:</strong> {card.photoReviewNotes}
+              </div>
+            )}
+
+            {card.pendingPhotoUrl && card.photoReviewStatus === "pending" && (
+              <div className="mb-4 flex items-center gap-3 rounded-xl border border-amber-700/25 bg-amber-50 p-3 text-xs text-amber-950">
+                <img
+                  src={card.pendingPhotoUrl}
+                  alt="Pending ID photo submission"
+                  className="h-14 w-11 rounded-lg border border-amber-700/25 object-cover"
+                />
+                <div>
+                  <p className="font-semibold">Replacement photo awaiting admin approval</p>
+                  <p className="text-amber-900/80">
+                    Your previous approved photo (if any) remains active until this submission
+                    is approved.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <MemberIdPhotoUploader
+              mode="immediate"
+              currentPhotoUrl={card.pendingPhotoUrl || card.profilePhotoUrl}
+              uploading={photoUploading}
+              label="Upload or Replace ID Photo"
+              helperText="JPEG, PNG, or WebP (max 5 MB). Newly uploaded photos enter admin review before appearing on official IDs."
+              onUpload={async (file) => {
+                setPhotoUploading(true);
+                try {
+                  const formData = new FormData();
+                  formData.append("file", file);
+                  const res = await fetch("/api/membership/digital-id/photo", {
+                    method: "POST",
+                    body: formData,
+                  });
+                  const data = await res.json();
+                  if (!res.ok) {
+                    const msg = data.error || "Failed to upload ID photo.";
+                    toast.error(msg);
+                    throw new Error(msg);
+                  }
+                  toast.success("ID photo submitted for admin review.");
+                  await refreshSession();
+                } finally {
+                  setPhotoUploading(false);
+                }
+              }}
+            />
+          </section>
+
+          {/* Public Member Directory Consent Control */}
+          <section className="no-print rounded-2xl border border-[#172E23]/15 bg-white p-6">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <h2 className="text-base font-semibold text-[#172E23]">
+                  Public Directory Visibility
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-[#738269]">
+                  {card.isAdult === false
+                    ? "Members under 18 years old remain completely unlisted in the public Member Directory for privacy protection."
+                    : card.publicDirectorySuppressed
+                      ? "Your public directory listing is currently suppressed by an administrator."
+                      : card.publicDirectoryConsent && !card.publicDirectoryWithdrawnAt
+                        ? "Your profile is currently listed in the public 4-H Member Directory. You may withdraw consent at any time."
+                        : "Your profile is currently private (unlisted). You may opt in to allow visitors to view your verified membership and chapter affiliation."}
+                </p>
+              </div>
+              <StatusBadge
+                status={
+                  card.isAdult === false
+                    ? "inactive"
+                    : card.publicDirectorySuppressed
+                      ? "inactive"
+                      : card.publicDirectoryConsent
+                        ? "active"
+                        : "draft"
+                }
+                label={
+                  card.isAdult === false
+                    ? "Unlisted (Minor)"
+                    : card.publicDirectorySuppressed
+                      ? "Suppressed"
+                      : card.publicDirectoryConsent
+                        ? "Listed Publicly"
+                        : "Private (Unlisted)"
+                }
+              />
+            </div>
+
+            <div className="mt-4 rounded-xl border border-[#172E23]/10 bg-[#F5F4EE] p-3.5 text-xs text-[#202520]/85">
+              <p className="font-semibold text-[#172E23]">
+                What is shown when Public Directory Visibility is enabled:
+              </p>
+              <p className="mt-1">
+                Full name, verified chapter, published officer position (if applicable), and
+                separately authorized farm affiliations.
+              </p>
+              <p className="mt-1 text-[#738269]">
+                Never shown: contact details, birthdate, residential address, emergency
+                contacts, private ID photos, or Membership ID numbers.
+              </p>
+              <p className="mt-1.5 text-[#738269]">
+                Your registered-email OTP session verifies your identity to display your
+                credential, and any uploaded ID photo is stored privately for admin review
+                and ID issuance only. Read our{" "}
+                <Link href="/privacy" className="font-semibold text-[#172E23] underline">
+                  Privacy Policy
+                </Link>{" "}
+                and{" "}
+                <Link href="/terms" className="font-semibold text-[#172E23] underline">
+                  Terms of Use
+                </Link>
+                .
+              </p>
+              {(card.publicDirectoryConsentAt || card.publicDirectoryWithdrawnAt) && (
+                <p className="mt-1.5 text-[#738269]">
+                  {card.publicDirectoryWithdrawnAt
+                    ? `Consent withdrawn on ${new Date(card.publicDirectoryWithdrawnAt).toLocaleDateString()}`
+                    : card.publicDirectoryConsentAt
+                      ? `Consent recorded on ${new Date(card.publicDirectoryConsentAt).toLocaleDateString()} (${formatConsentSourceLabel(card.publicDirectoryConsentSource)})`
+                      : null}
+                </p>
+              )}
+            </div>
+
+            {card.isAdult !== false && !card.publicDirectorySuppressed && (
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  disabled={directoryUpdating}
+                  onClick={async () => {
+                    const nextConsent = !card.publicDirectoryConsent;
+                    setDirectoryUpdating(true);
+                    try {
+                      const res = await fetch("/api/membership/digital-id/directory-consent", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ consent: nextConsent }),
+                      });
+                      const data = await res.json();
+                      if (!res.ok) {
+                        toast.error(data.error || "Unable to update directory visibility.");
+                        return;
+                      }
+                      toast.success(
+                        nextConsent
+                          ? "You are now listed in the public 4-H Member Directory."
+                          : "Your public directory listing has been withdrawn."
+                      );
+                      await refreshSession();
+                    } catch {
+                      toast.error("Network error while updating directory visibility.");
+                    } finally {
+                      setDirectoryUpdating(false);
+                    }
+                  }}
+                  className={card.publicDirectoryConsent ? UI.btnSecondary : UI.btnPrimary}
+                >
+                  {directoryUpdating
+                    ? "Updating..."
+                    : card.publicDirectoryConsent
+                      ? "Withdraw Public Listing"
+                      : "Enable Public Directory Listing"}
+                </button>
+
+                {card.publicDirectoryConsent && card.publicDirectorySlug && (
+                  <Link
+                    href={`/members/${encodeURIComponent(card.publicDirectorySlug)}`}
+                    className="text-xs font-semibold text-[#172E23] underline"
+                  >
+                    View Public Profile
+                  </Link>
+                )}
+              </div>
+            )}
+          </section>
         </div>
       )}
     </div>
