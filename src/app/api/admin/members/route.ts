@@ -23,7 +23,7 @@ import {
   MemberNotFoundError,
   permanentlyDeleteMembers,
 } from "@/lib/member-deletion";
-import { sendApprovalNotificationForEvent } from "@/lib/approval-email-notification";
+import { sendInitialMembershipApprovalEmail } from "@/lib/approval-email-notification";
 
 export async function GET(request: Request) {
   try {
@@ -623,14 +623,9 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ item: updated[0] });
     }
 
-    // Approval triggers atomic server-side ID issuance and per-event email notification
+    // Approval triggers atomic server-side ID issuance
     if (body.approvalStatus === "approved") {
-      const {
-        member: approvedMember,
-        newlyIssued,
-        newlyApproved,
-        approvalRecordId,
-      } = await db.transaction((tx) =>
+      const { member: approvedMember, newlyIssued } = await db.transaction((tx) =>
         approveMemberInTransaction(tx, target.id, admin.adminId, admin.name)
       );
 
@@ -643,16 +638,11 @@ export async function PATCH(request: Request) {
         details: {
           membershipNumber: approvedMember.membershipNumber,
           newlyIssued,
-          newlyApproved,
-          approvalRecordId,
         },
       });
 
-      const emailNotification = newlyApproved
-        ? await sendApprovalNotificationForEvent(
-            approvedMember.id,
-            approvalRecordId
-          )
+      const emailNotification = newlyIssued
+        ? await sendInitialMembershipApprovalEmail(approvedMember.id)
         : {
             status: "already_processed" as const,
             messageId: null,
@@ -663,7 +653,6 @@ export async function PATCH(request: Request) {
       return NextResponse.json({
         item: approvedMember,
         newlyIssued,
-        newlyApproved,
         emailNotification,
       });
     }
@@ -784,7 +773,7 @@ export async function POST(request: Request) {
 
     const emailNotification =
       member.approvalStatus === "approved"
-        ? await sendApprovalNotificationForEvent(member.id)
+        ? await sendInitialMembershipApprovalEmail(member.id)
         : null;
 
     return NextResponse.json(

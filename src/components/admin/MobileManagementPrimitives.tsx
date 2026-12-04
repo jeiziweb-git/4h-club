@@ -224,6 +224,7 @@ export function MobileRecordRow({
   title,
   badge,
   meta,
+  primaryAction,
   actions,
 }: {
   leading?: ReactNode;
@@ -231,6 +232,7 @@ export function MobileRecordRow({
   title: ReactNode;
   badge?: ReactNode;
   meta?: ReactNode;
+  primaryAction?: ReactNode;
   actions?: MobileRowActionItem[];
 }) {
   return (
@@ -248,11 +250,16 @@ export function MobileRecordRow({
           <div className="mt-0.5 truncate text-xs text-[#738269]">{meta}</div>
         )}
       </div>
-      {actions && actions.length > 0 && (
-        <MobileRowActionMenu
-          recordTitle={typeof title === "string" ? title : "Record"}
-          items={actions}
-        />
+      {(primaryAction || (actions && actions.length > 0)) && (
+        <div className="flex shrink-0 items-center gap-1.5">
+          {primaryAction}
+          {actions && actions.length > 0 && (
+            <MobileRowActionMenu
+              recordTitle={typeof title === "string" ? title : "Record"}
+              items={actions}
+            />
+          )}
+        </div>
       )}
     </div>
   );

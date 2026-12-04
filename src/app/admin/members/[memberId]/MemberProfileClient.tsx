@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { AdminModal } from "@/components/AdminModal";
 import { DeleteMembersConfirmModal } from "@/components/admin/DeleteMembersConfirmModal";
+import { ResendApprovalEmailModal } from "@/components/admin/ResendApprovalEmailModal";
 import { IdCardPreview } from "@/components/id-card/IdCardRenderer";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { MemberAvatar } from "@/components/ui/MemberAvatar";
@@ -180,7 +181,7 @@ interface MemberProfilePayload {
     createdAt: string;
   }>;
   approvalNotification?: {
-    status: "pending" | "sending" | "accepted" | "failed";
+    status: "pending" | "sending" | "accepted" | "failed" | "unknown";
     providerMessageId: string | null;
     attemptCount: number;
     failureCategory: string | null;
@@ -219,7 +220,6 @@ export function MemberProfileClient({
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [deleteError, setDeleteError] = useState("");
-  const [retryEmailBusy, setRetryEmailBusy] = useState(false);
   const [resendConfirmOpen, setResendConfirmOpen] = useState(false);
   const [statusActionBusy, setStatusActionBusy] = useState(false);
   const [revokeModalOpen, setRevokeModalOpen] = useState(false);
@@ -832,6 +832,19 @@ export function MemberProfileClient({
                         ...(!m.isRevoked &&
                         !m.isArchived &&
                         m.approvalStatus === "approved" &&
+                        Boolean(m.membershipNumber) &&
+                        Boolean(m.email) &&
+                        isSuperAdmin
+                          ? [
+                              {
+                                label: "Resend Approval Email",
+                                onClick: () => setResendConfirmOpen(true),
+                              },
+                            ]
+                          : []),
+                        ...(!m.isRevoked &&
+                        !m.isArchived &&
+                        m.approvalStatus === "approved" &&
                         canApprove
                           ? [
                               {
@@ -1432,18 +1445,22 @@ export function MemberProfileClient({
                                 ? "bg-[#DCEB97] text-[#172E23]"
                                 : data?.approvalNotification?.status === "failed"
                                   ? "bg-red-100 text-red-800"
-                                  : "bg-[#F5F4EE] text-[#172E23]/75"
+                                  : data?.approvalNotification?.status === "unknown"
+                                    ? "bg-amber-100 text-amber-900"
+                                    : "bg-[#F5F4EE] text-[#172E23]/75"
                             }`}
                           >
                             {data?.approvalNotification?.status === "accepted"
                               ? "Accepted by Provider"
                               : data?.approvalNotification?.status === "failed"
                                 ? "Failed"
-                                : data?.approvalNotification?.status === "sending"
-                                  ? "Sending"
-                                  : data?.approvalNotification?.status === "pending"
-                                    ? "Pending"
-                                    : "Not Sent Yet"}
+                                : data?.approvalNotification?.status === "unknown"
+                                  ? "Unknown Outcome"
+                                  : data?.approvalNotification?.status === "sending"
+                                    ? "Sending"
+                                    : data?.approvalNotification?.status === "pending"
+                                      ? "Pending"
+                                      : "Not Sent Yet"}
                           </span>
                           {data?.approvalNotification && (
                             <span className="text-[#828D6C]">
@@ -1475,13 +1492,23 @@ export function MemberProfileClient({
                             </dd>
                           </div>
                         </dl>
-                        {data?.approvalNotification?.status === "failed" &&
+                        {(data?.approvalNotification?.status === "failed" ||
+                          data?.approvalNotification?.status === "unknown") &&
                           data.approvalNotification.failureCategory && (
-                            <p className="text-xs font-medium text-red-700">
-                              Failure Reason:{" "}
-                              {formatFailureCategoryLabel(
-                                data.approvalNotification.failureCategory
-                              )}
+                            <p
+                              className={`text-xs font-medium ${
+                                data.approvalNotification.status === "unknown"
+                                  ? "text-amber-800"
+                                  : "text-red-700"
+                              }`}
+                            >
+                              {data.approvalNotification.status === "unknown"
+                                ? formatFailureCategoryLabel(
+                                    data.approvalNotification.failureCategory
+                                  )
+                                : `Failure Reason: ${formatFailureCategoryLabel(
+                                    data.approvalNotification.failureCategory
+                                  )}`}
                             </p>
                           )}
                       </div>
@@ -1490,18 +1517,15 @@ export function MemberProfileClient({
                         <button
                           type="button"
                           disabled={
-                            retryEmailBusy ||
                             data?.approvalNotification?.status === "sending" ||
                             (data?.approvalNotification?.cooldownRemainingSeconds ?? 0) > 0
                           }
                           onClick={() => setResendConfirmOpen(true)}
                           className={`shrink-0 ${UI.btnSecondary}`}
                         >
-                          {retryEmailBusy
-                            ? "Sending..."
-                            : (data?.approvalNotification?.cooldownRemainingSeconds ?? 0) > 0
-                              ? `Resend (${data?.approvalNotification?.cooldownRemainingSeconds}s)`
-                              : "Resend Approval Email"}
+                          {(data?.approvalNotification?.cooldownRemainingSeconds ?? 0) > 0
+                            ? `Resend (${data?.approvalNotification?.cooldownRemainingSeconds}s)`
+                            : "Resend Approval Email"}
                         </button>
                       )}
                     </div>
@@ -2873,72 +2897,21 @@ export function MemberProfileClient({
       </AdminModal>
 
       {m && (
-        <AdminModal
-          open={resendConfirmOpen}
-          onClose={() => {
-            if (!retryEmailBusy) setResendConfirmOpen(false);
-          }}
-          title="Resend Approval Email?"
-          subtitle={`Send a Membership Approval email to ${m.email} using existing Official Membership ID ${m.membershipNumber ?? ""}.`}
-          maxWidthClassName="max-w-md"
-          footer={
-            <>
-              <button
-                type="button"
-                disabled={retryEmailBusy}
-                onClick={() => setResendConfirmOpen(false)}
-                className={UI.btnSecondary}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={retryEmailBusy}
-                onClick={async () => {
-                  setRetryEmailBusy(true);
-                  try {
-                    const res = await fetch(
-                      `/api/admin/members/${m.id}/approval-email`,
-                      { method: "POST" }
-                    );
-                    const resData = (await res.json().catch(() => ({}))) as {
-                      ok?: boolean;
-                      error?: string;
-                      message?: string;
-                    };
-                    if (!res.ok || !resData.ok) {
-                      toast.error(
-                        resData.error || "Notification email failed."
-                      );
-                    } else {
-                      toast.success(
-                        resData.message ||
-                          "Approval notification submitted successfully."
-                      );
-                      setResendConfirmOpen(false);
-                    }
-                    await loadProfile();
-                  } catch {
-                    toast.error(
-                      "Network error while resending approval notification."
-                    );
-                  } finally {
-                    setRetryEmailBusy(false);
-                  }
-                }}
-                className={UI.btnPrimary}
-              >
-                {retryEmailBusy ? "Sending..." : "Confirm & Send"}
-              </button>
-            </>
+        <ResendApprovalEmailModal
+          target={
+            resendConfirmOpen
+              ? {
+                  id: m.id,
+                  fullName: m.fullName,
+                  email: m.email,
+                  membershipNumber: m.membershipNumber,
+                  previousStatus: data?.approvalNotification?.status ?? null,
+                }
+              : null
           }
-        >
-          <p className="text-xs leading-relaxed text-[#202520]/80">
-            This will submit a new Membership Approval notification through
-            Brevo without changing the member&apos;s approval status or
-            regenerating their Official Membership ID.
-          </p>
-        </AdminModal>
+          onClose={() => setResendConfirmOpen(false)}
+          onComplete={loadProfile}
+        />
       )}
 
       {m && (

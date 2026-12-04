@@ -5,13 +5,20 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  ArchiveRestore,
+  CheckCircle2,
+  Eye,
   Globe,
+  Mail,
   Pencil,
   Plus,
   Printer,
   Search,
+  ShieldAlert,
   Trash2,
+  UserCheck,
   X,
+  XCircle,
 } from "lucide-react";
 import { AdminModal } from "@/components/AdminModal";
 import { AdminOrgChartManager } from "@/components/AdminOrgChartManager";
@@ -25,6 +32,14 @@ import {
   DeleteMembersConfirmModal,
   type DeleteMemberTarget,
 } from "@/components/admin/DeleteMembersConfirmModal";
+import {
+  MemberActionsDropdown,
+  type MemberActionMenuItem,
+} from "@/components/admin/MemberActionsDropdown";
+import {
+  ResendApprovalEmailModal,
+  type ResendApprovalEmailTarget,
+} from "@/components/admin/ResendApprovalEmailModal";
 import { isEligibleForPublicDirectory } from "@/lib/public-directory-eligibility";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { MemberAvatar } from "@/components/ui/MemberAvatar";
@@ -36,7 +51,11 @@ import {
 import { PsgcAddressSelector } from "@/components/ui/PsgcAddressSelector";
 import { toast } from "@/components/ui/toast";
 import type { IdTemplateConfig } from "@/lib/id-template";
-import { canDeleteMembers, canDownloadPrintableIds } from "@/lib/roles";
+import {
+  canApproveMembers,
+  canDeleteMembers,
+  canDownloadPrintableIds,
+} from "@/lib/roles";
 import {
   formatAreaHectares,
   formatAreaSqMeters,
@@ -526,6 +545,8 @@ export function AdminPortalClient({
   const [deleteTargets, setDeleteTargets] = useState<DeleteMemberTarget[]>([]);
   const [memberDeleteLoading, setMemberDeleteLoading] = useState(false);
   const [memberDeleteError, setMemberDeleteError] = useState("");
+  const [resendTarget, setResendTarget] =
+    useState<ResendApprovalEmailTarget | null>(null);
   const [newMember, setNewMember] = useState({
     firstName: "",
     middleName: "",
@@ -1069,165 +1090,252 @@ export function AdminPortalClient({
                     !m.isRevoked &&
                     !m.isArchived;
 
-                  const mobileActions: MobileRowActionItem[] = [
+                  const canApprove = Boolean(admin && canApproveMembers(admin.role));
+                  const canDelete = Boolean(admin && canDeleteMembers(admin.role));
+                  const canResendEmail =
+                    admin?.role === "super_admin" &&
+                    m.approvalStatus === "approved" &&
+                    !m.isRevoked &&
+                    !m.isArchived &&
+                    Boolean(m.membershipNumber) &&
+                    Boolean(m.email);
+                  const canRestore =
+                    (m.isArchived || m.isRevoked) &&
+                    (!m.isRevoked || admin?.role === "super_admin");
+
+                  const approveMember = async () => {
+                    setMemberActionLoading(true);
+                    try {
+                      const res = await fetch("/api/admin/members", {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          id: m.id,
+                          approvalStatus: "approved",
+                        }),
+                      });
+                      const d = (await res.json()) as {
+                        error?: string;
+                        item: { fullName: string; membershipNumber: string };
+                        emailNotification?: { status?: string };
+                      };
+                      if (!res.ok) {
+                        const msg = d.error || "Unable to approve member.";
+                        setStatusMsg(msg);
+                        toast.error(msg);
+                        return;
+                      }
+                      const emailStatus = d.emailNotification?.status;
+                      const feedback =
+                        emailStatus === "accepted"
+                          ? `Member approved. Approval email submitted to Brevo. (${d.item.membershipNumber})`
+                          : emailStatus === "failed"
+                            ? "Member approved, but the notification email failed. You can retry from the Member Profile."
+                            : `Approved ${d.item.fullName} — Official ID: ${d.item.membershipNumber}`;
+                      setStatusMsg(feedback);
+                      if (emailStatus === "failed") {
+                        toast.error(feedback);
+                      } else {
+                        toast.success(feedback);
+                      }
+                      loadTabData();
+                    } finally {
+                      setMemberActionLoading(false);
+                    }
+                  };
+
+                  const rejectMember = async () => {
+                    const res = await fetch("/api/admin/members", {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        id: m.id,
+                        approvalStatus: "declined",
+                      }),
+                    });
+                    if (res.ok) {
+                      const msg = `Rejected application for ${m.fullName}`;
+                      setStatusMsg(msg);
+                      toast.success(msg);
+                      loadTabData();
+                    }
+                  };
+
+                  const toggleOrientation = async () => {
+                    const nextOrientation =
+                      m.orientationStatus === "attended" ? "pending" : "attended";
+                    const res = await fetch("/api/admin/members", {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        id: m.id,
+                        action: "set_orientation",
+                        orientationStatus: nextOrientation,
+                      }),
+                    });
+                    if (res.ok) {
+                      const msg = `Updated orientation for ${m.fullName} to ${nextOrientation}`;
+                      setStatusMsg(msg);
+                      toast.success(msg);
+                      loadTabData();
+                    }
+                  };
+
+                  const restoreMember = async () => {
+                    const res = await fetch("/api/admin/members", {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        id: m.id,
+                        action: "restore",
+                      }),
+                    });
+                    const d = await res.json();
+                    if (!res.ok) {
+                      const msg = d.error || "Unable to restore record.";
+                      setStatusMsg(msg);
+                      toast.error(msg);
+                      return;
+                    }
+                    const msg = `Restored ${m.fullName} to Pending review.`;
+                    setStatusMsg(msg);
+                    toast.success(msg);
+                    loadTabData();
+                  };
+
+                  const openDeleteModal = () => {
+                    setMemberDeleteError("");
+                    setDeleteTargets([
+                      {
+                        id: m.id,
+                        fullName: m.fullName,
+                        membershipNumber: m.membershipNumber,
+                      },
+                    ]);
+                  };
+
+                  const mobileMenuItems: MobileRowActionItem[] = [
                     {
-                      label: "View Member Details",
+                      label: "View Profile",
                       tone: "primary",
                       onClick: () => router.push(`/admin/members/${m.id}`),
                     },
                   ];
                   if (m.pendingFlag) {
-                    mobileActions.push({
+                    mobileMenuItems.unshift({
                       label: "Review Duplicate",
                       onClick: () => {
                         setMemberActionError("");
                         setReviewMember(m);
                       },
                     });
-                  }
-                  if (!m.isArchived && !m.isRevoked && !m.pendingFlag) {
-                    if (m.approvalStatus !== "approved") {
-                      mobileActions.push({
-                        label: "Approve Application",
-                        onClick: async () => {
-                          setMemberActionLoading(true);
-                          try {
-                            const res = await fetch("/api/admin/members", {
-                              method: "PATCH",
-                              headers: { "Content-Type": "application/json" },
-                              body: JSON.stringify({
-                                id: m.id,
-                                approvalStatus: "approved",
-                              }),
-                            });
-                            const d = (await res.json()) as {
-                              error?: string;
-                              item: { fullName: string; membershipNumber: string };
-                              emailNotification?: { status?: string };
-                            };
-                            if (!res.ok) {
-                              setStatusMsg(d.error || "Unable to approve member.");
-                              return;
-                            }
-                            const emailStatus = d.emailNotification?.status;
-                            const feedback =
-                              emailStatus === "accepted"
-                                ? `Member approved. Approval email submitted to Brevo. (${d.item.membershipNumber})`
-                                : emailStatus === "failed"
-                                  ? "Member approved, but the notification email failed. You can retry from the Member Profile."
-                                  : `Approved ${d.item.fullName} — Official ID: ${d.item.membershipNumber}`;
-                            setStatusMsg(feedback);
-                            if (emailStatus === "failed") {
-                              toast.error(feedback);
-                            } else {
-                              toast.success(feedback);
-                            }
-                            loadTabData();
-                          } finally {
-                            setMemberActionLoading(false);
-                          }
+                  } else if (m.isRevoked || m.isArchived) {
+                    if (canRestore) {
+                      mobileMenuItems.push({
+                        label: "Restore Member",
+                        onClick: () => void restoreMember(),
+                      });
+                    }
+                  } else if (m.approvalStatus === "approved") {
+                    if (canResendEmail) {
+                      mobileMenuItems.push({
+                        label: "Resend Approval Email",
+                        onClick: () =>
+                          setResendTarget({
+                            id: m.id,
+                            fullName: m.fullName,
+                            email: m.email,
+                            membershipNumber: m.membershipNumber,
+                          }),
+                      });
+                    }
+                    if (canApprove) {
+                      mobileMenuItems.push({
+                        label:
+                          m.orientationStatus === "attended"
+                            ? "Unmark Orientation"
+                            : "Mark Orientation",
+                        onClick: () => void toggleOrientation(),
+                      });
+                      mobileMenuItems.push({
+                        label: "Revoke & Archive",
+                        tone: "danger",
+                        onClick: () => {
+                          setMemberActionError("");
+                          setRevokeReason("");
+                          setRevokeMember(m);
                         },
                       });
                     }
+                  } else if (canApprove) {
                     if (m.approvalStatus === "pending") {
-                      mobileActions.push({
+                      mobileMenuItems.push({
                         label: "Reject Application",
-                        onClick: async () => {
-                          const res = await fetch("/api/admin/members", {
-                            method: "PATCH",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({
-                              id: m.id,
-                              approvalStatus: "declined",
-                            }),
-                          });
-                          if (res.ok) {
-                            setStatusMsg(`Rejected application for ${m.fullName}`);
-                            loadTabData();
-                          }
-                        },
+                        tone: "danger",
+                        onClick: () => void rejectMember(),
                       });
                     }
-                    mobileActions.push({
+                    mobileMenuItems.push({
                       label:
                         m.orientationStatus === "attended"
                           ? "Unmark Orientation"
                           : "Mark Orientation",
-                      onClick: async () => {
-                        const nextOrientation =
-                          m.orientationStatus === "attended" ? "pending" : "attended";
-                        const res = await fetch("/api/admin/members", {
-                          method: "PATCH",
-                          headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({
-                            id: m.id,
-                            action: "set_orientation",
-                            orientationStatus: nextOrientation,
-                          }),
-                        });
-                        if (res.ok) {
-                          setStatusMsg(
-                            `Updated orientation for ${m.fullName} to ${nextOrientation}`
-                          );
-                          loadTabData();
-                        }
-                      },
-                    });
-                    mobileActions.push({
-                      label: "Revoke & Archive",
-                      tone: "danger",
-                      onClick: () => {
-                        setMemberActionError("");
-                        setRevokeReason("");
-                        setRevokeMember(m);
-                      },
+                      onClick: () => void toggleOrientation(),
                     });
                   }
-                  if (
-                    (m.isArchived || m.isRevoked) &&
-                    (!m.isRevoked || admin?.role === "super_admin")
-                  ) {
-                    mobileActions.push({
-                      label: m.isRevoked ? "Restore to Pending" : "Restore Record",
-                      onClick: async () => {
-                        const res = await fetch("/api/admin/members", {
-                          method: "PATCH",
-                          headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({
-                            id: m.id,
-                            action: "restore",
-                          }),
-                        });
-                        const d = await res.json();
-                        if (!res.ok) {
-                          const msg = d.error || "Unable to restore record.";
-                          setStatusMsg(msg);
-                          toast.error(msg);
-                          return;
-                        }
-                        const msg = `Restored ${m.fullName} to Pending review.`;
-                        setStatusMsg(msg);
-                        toast.success(msg);
-                        loadTabData();
-                      },
-                    });
-                  }
-                  if (admin && canDeleteMembers(admin.role)) {
-                    mobileActions.push({
+                  if (canDelete) {
+                    mobileMenuItems.push({
                       label: "Delete Member",
                       tone: "danger",
-                      onClick: () => {
-                        setMemberDeleteError("");
-                        setDeleteTargets([
-                          {
-                            id: m.id,
-                            fullName: m.fullName,
-                            membershipNumber: m.membershipNumber,
-                          },
-                        ]);
-                      },
+                      onClick: openDeleteModal,
                     });
                   }
+
+                  const mobilePrimaryAction = m.pendingFlag ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMemberActionError("");
+                        setReviewMember(m);
+                      }}
+                      className="rounded-full bg-amber-600 px-3 py-1.5 text-[11px] font-semibold text-white"
+                    >
+                      Review Duplicate
+                    </button>
+                  ) : m.isRevoked || m.isArchived ? (
+                    canRestore ? (
+                      <button
+                        type="button"
+                        onClick={() => void restoreMember()}
+                        className="rounded-full border border-[#172E23]/25 bg-white px-3 py-1.5 text-[11px] font-semibold text-[#172E23]"
+                      >
+                        Restore
+                      </button>
+                    ) : (
+                      <Link
+                        href={`/admin/members/${m.id}`}
+                        className="rounded-full border border-[#172E23]/20 bg-white px-3 py-1.5 text-[11px] font-semibold text-[#172E23]"
+                      >
+                        View Profile
+                      </Link>
+                    )
+                  ) : m.approvalStatus !== "approved" && canApprove ? (
+                    <button
+                      type="button"
+                      disabled={memberActionLoading}
+                      onClick={() => void approveMember()}
+                      className="rounded-full bg-[#172E23] px-3 py-1.5 text-[11px] font-semibold text-white disabled:opacity-60"
+                    >
+                      Approve
+                    </button>
+                  ) : (
+                    <Link
+                      href={`/admin/members/${m.id}`}
+                      className="rounded-full border border-[#172E23]/20 bg-white px-3 py-1.5 text-[11px] font-semibold text-[#172E23]"
+                    >
+                      View Profile
+                    </Link>
+                  );
 
                   const badgeLabel = m.isRevoked
                     ? "Pending (Revoked)"
@@ -1308,7 +1416,8 @@ export function AdminPortalClient({
                         </span>
                       }
                       meta={`${m.membershipNumber ?? "Pending ID"} · ${m.municipality} · Directory: ${isPublicOn ? "ON" : "OFF"}`}
-                      actions={mobileActions}
+                      primaryAction={mobilePrimaryAction}
+                      actions={mobileMenuItems}
                     />
                   );
                 })
@@ -1408,6 +1517,251 @@ export function AdminPortalClient({
                         publicDirectorySuppressed: Boolean(m.publicDirectorySuppressed),
                         publicDirectorySlug: m.publicDirectorySlug ?? null,
                       });
+
+                      const canApprove = Boolean(admin && canApproveMembers(admin.role));
+                      const canDelete = Boolean(admin && canDeleteMembers(admin.role));
+                      const canResendEmail =
+                        admin?.role === "super_admin" &&
+                        m.approvalStatus === "approved" &&
+                        !m.isRevoked &&
+                        !m.isArchived &&
+                        Boolean(m.membershipNumber) &&
+                        Boolean(m.email);
+                      const canRestore =
+                        (m.isArchived || m.isRevoked) &&
+                        (!m.isRevoked || admin?.role === "super_admin");
+
+                      const approveMember = async () => {
+                        setMemberActionLoading(true);
+                        try {
+                          const res = await fetch("/api/admin/members", {
+                            method: "PATCH",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                              id: m.id,
+                              approvalStatus: "approved",
+                            }),
+                          });
+                          const d = (await res.json()) as {
+                            error?: string;
+                            item: { fullName: string; membershipNumber: string };
+                            emailNotification?: { status?: string };
+                          };
+                          if (!res.ok) {
+                            const msg = d.error || "Unable to approve member.";
+                            setStatusMsg(msg);
+                            toast.error(msg);
+                            return;
+                          }
+                          const emailStatus = d.emailNotification?.status;
+                          const feedback =
+                            emailStatus === "accepted"
+                              ? `Member approved. Approval email submitted to Brevo. (${d.item.membershipNumber})`
+                              : emailStatus === "failed"
+                                ? "Member approved, but the notification email failed. You can retry from the Member Profile."
+                                : `Approved ${d.item.fullName} — Official ID: ${d.item.membershipNumber}`;
+                          setStatusMsg(feedback);
+                          if (emailStatus === "failed") {
+                            toast.error(feedback);
+                          } else {
+                            toast.success(feedback);
+                          }
+                          loadTabData();
+                        } finally {
+                          setMemberActionLoading(false);
+                        }
+                      };
+
+                      const rejectMember = async () => {
+                        const res = await fetch("/api/admin/members", {
+                          method: "PATCH",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            id: m.id,
+                            approvalStatus: "declined",
+                          }),
+                        });
+                        if (res.ok) {
+                          const msg = `Rejected application for ${m.fullName}`;
+                          setStatusMsg(msg);
+                          toast.success(msg);
+                          loadTabData();
+                        }
+                      };
+
+                      const toggleOrientation = async () => {
+                        const nextOrientation =
+                          m.orientationStatus === "attended"
+                            ? "pending"
+                            : "attended";
+                        const res = await fetch("/api/admin/members", {
+                          method: "PATCH",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            id: m.id,
+                            action: "set_orientation",
+                            orientationStatus: nextOrientation,
+                          }),
+                        });
+                        if (res.ok) {
+                          const msg = `Updated orientation for ${m.fullName} to ${nextOrientation}`;
+                          setStatusMsg(msg);
+                          toast.success(msg);
+                          loadTabData();
+                        }
+                      };
+
+                      const restoreMember = async () => {
+                        const res = await fetch("/api/admin/members", {
+                          method: "PATCH",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            id: m.id,
+                            action: "restore",
+                          }),
+                        });
+                        const d = await res.json();
+                        if (!res.ok) {
+                          const msg = d.error || "Unable to restore record.";
+                          setStatusMsg(msg);
+                          toast.error(msg);
+                          return;
+                        }
+                        const msg = `Restored ${m.fullName} to Pending review.`;
+                        setStatusMsg(msg);
+                        toast.success(msg);
+                        loadTabData();
+                      };
+
+                      const menuItems: MemberActionMenuItem[] = [];
+                      if (m.pendingFlag) {
+                        menuItems.push({
+                          id: "review-dup",
+                          label: "Review Duplicate",
+                          icon: <ShieldAlert className="h-3.5 w-3.5" />,
+                          onSelect: () => {
+                            setMemberActionError("");
+                            setReviewMember(m);
+                          },
+                        });
+                        menuItems.push({
+                          id: "view-profile",
+                          label: "View Profile",
+                          icon: <Eye className="h-3.5 w-3.5" />,
+                          onSelect: () => router.push(`/admin/members/${m.id}`),
+                        });
+                      } else if (m.isRevoked || m.isArchived) {
+                        menuItems.push({
+                          id: "view-profile",
+                          label: "View Profile",
+                          icon: <Eye className="h-3.5 w-3.5" />,
+                          onSelect: () => router.push(`/admin/members/${m.id}`),
+                        });
+                        if (canRestore) {
+                          menuItems.push({
+                            id: "restore",
+                            label: "Restore Member",
+                            icon: <ArchiveRestore className="h-3.5 w-3.5" />,
+                            onSelect: () => void restoreMember(),
+                          });
+                        }
+                      } else if (m.approvalStatus === "approved") {
+                        menuItems.push({
+                          id: "view-profile",
+                          label: "View Profile",
+                          icon: <Eye className="h-3.5 w-3.5" />,
+                          onSelect: () => router.push(`/admin/members/${m.id}`),
+                        });
+                        if (canResendEmail) {
+                          menuItems.push({
+                            id: "resend-email",
+                            label: "Resend Approval Email",
+                            icon: <Mail className="h-3.5 w-3.5" />,
+                            onSelect: () =>
+                              setResendTarget({
+                                id: m.id,
+                                fullName: m.fullName,
+                                email: m.email,
+                                membershipNumber: m.membershipNumber,
+                              }),
+                          });
+                        }
+                        if (canApprove) {
+                          menuItems.push({
+                            id: "orientation",
+                            label:
+                              m.orientationStatus === "attended"
+                                ? "Unmark Orientation"
+                                : "Mark Orientation",
+                            icon: <UserCheck className="h-3.5 w-3.5" />,
+                            onSelect: () => void toggleOrientation(),
+                          });
+                          menuItems.push({
+                            id: "revoke",
+                            label: "Revoke & Archive",
+                            icon: <ShieldAlert className="h-3.5 w-3.5" />,
+                            tone: "danger",
+                            dividerBefore: true,
+                            onSelect: () => {
+                              setMemberActionError("");
+                              setRevokeReason("");
+                              setRevokeMember(m);
+                            },
+                          });
+                        }
+                      } else {
+                        menuItems.push({
+                          id: "view-profile",
+                          label: "View Profile",
+                          icon: <Eye className="h-3.5 w-3.5" />,
+                          onSelect: () => router.push(`/admin/members/${m.id}`),
+                        });
+                        if (canApprove) {
+                          menuItems.push({
+                            id: "orientation",
+                            label:
+                              m.orientationStatus === "attended"
+                                ? "Unmark Orientation"
+                                : "Mark Orientation",
+                            icon: <UserCheck className="h-3.5 w-3.5" />,
+                            onSelect: () => void toggleOrientation(),
+                          });
+                          if (m.approvalStatus === "pending") {
+                            menuItems.push({
+                              id: "reject",
+                              label: "Reject Application",
+                              icon: <XCircle className="h-3.5 w-3.5" />,
+                              tone: "danger",
+                              dividerBefore: true,
+                              onSelect: () => void rejectMember(),
+                            });
+                          }
+                        }
+                      }
+
+                      if (canDelete) {
+                        const hasDestructiveAbove = menuItems.some(
+                          (item) => item.tone === "danger"
+                        );
+                        menuItems.push({
+                          id: "delete",
+                          label: "Delete Member",
+                          icon: <Trash2 className="h-3.5 w-3.5" />,
+                          tone: "danger",
+                          dividerBefore: !hasDestructiveAbove,
+                          onSelect: () => {
+                            setMemberDeleteError("");
+                            setDeleteTargets([
+                              {
+                                id: m.id,
+                                fullName: m.fullName,
+                                membershipNumber: m.membershipNumber,
+                              },
+                            ]);
+                          },
+                        });
+                      }
+
                       return (
                       <tr key={m.id} className="hover:bg-[#F5F4EE]/45">
                         {admin && canDownloadPrintableIds(admin.role) && (
@@ -1508,186 +1862,61 @@ export function AdminPortalClient({
                           </div>
                         </td>
                         <td className="px-4 py-3">
-                          <div className="flex flex-wrap gap-2">
-                            {m.pendingFlag && (
+                          <div className="flex items-center gap-2">
+                            {m.pendingFlag ? (
                               <button
                                 type="button"
                                 onClick={() => {
                                   setMemberActionError("");
                                   setReviewMember(m);
                                 }}
-                                className="rounded-full bg-amber-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-amber-700"
+                                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-amber-600 px-3.5 text-xs font-medium text-white transition-colors hover:bg-amber-700"
                               >
+                                <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
                                 Review Duplicate
                               </button>
-                            )}
-                            {!m.isArchived && !m.isRevoked && !m.pendingFlag && (
-                              <>
-                                {m.approvalStatus !== "approved" && (
-                                  <button
-                                    type="button"
-                                    disabled={memberActionLoading}
-                                    onClick={async () => {
-                                      setMemberActionLoading(true);
-                                      try {
-                                        const res = await fetch("/api/admin/members", {
-                                          method: "PATCH",
-                                          headers: { "Content-Type": "application/json" },
-                                          body: JSON.stringify({
-                                            id: m.id,
-                                            approvalStatus: "approved",
-                                          }),
-                                        });
-                                        const d = (await res.json()) as {
-                                          error?: string;
-                                          item: {
-                                            fullName: string;
-                                            membershipNumber: string;
-                                          };
-                                          emailNotification?: { status?: string };
-                                        };
-                                        if (!res.ok) {
-                                          setStatusMsg(d.error || "Unable to approve member.");
-                                          return;
-                                        }
-                                        const emailStatus = d.emailNotification?.status;
-                                        const feedback =
-                                          emailStatus === "accepted"
-                                            ? `Member approved. Approval email submitted to Brevo. (${d.item.membershipNumber})`
-                                            : emailStatus === "failed"
-                                              ? "Member approved, but the notification email failed. You can retry from the Member Profile."
-                                              : `Approved ${d.item.fullName} — Official ID: ${d.item.membershipNumber}`;
-                                        setStatusMsg(feedback);
-                                        if (emailStatus === "failed") {
-                                          toast.error(feedback);
-                                        } else {
-                                          toast.success(feedback);
-                                        }
-                                        loadTabData();
-                                      } finally {
-                                        setMemberActionLoading(false);
-                                      }
-                                    }}
-                                    className="rounded-full bg-[#172E23] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#202520] disabled:opacity-60"
-                                  >
-                                    Approve
-                                  </button>
-                                )}
-                                  {m.approvalStatus === "pending" && (
-                                  <button
-                                    type="button"
-                                    disabled={memberActionLoading}
-                                    onClick={async () => {
-                                      const res = await fetch("/api/admin/members", {
-                                        method: "PATCH",
-                                        headers: { "Content-Type": "application/json" },
-                                        body: JSON.stringify({
-                                          id: m.id,
-                                          approvalStatus: "declined",
-                                        }),
-                                      });
-                                      if (res.ok) {
-                                        setStatusMsg(`Rejected application for ${m.fullName}`);
-                                        loadTabData();
-                                      }
-                                    }}
-                                    className="rounded-full border border-[#172E23]/25 bg-white px-3.5 py-1.5 text-xs font-medium text-[#172E23] transition-colors hover:bg-[#F5F4EE]"
-                                  >
-                                    Reject
-                                  </button>
-                                )}
+                            ) : m.isRevoked || m.isArchived ? (
+                              canRestore ? (
                                 <button
                                   type="button"
-                                  disabled={memberActionLoading}
-                                  onClick={async () => {
-                                    const nextOrientation =
-                                      m.orientationStatus === "attended"
-                                        ? "pending"
-                                        : "attended";
-                                    const res = await fetch("/api/admin/members", {
-                                      method: "PATCH",
-                                      headers: { "Content-Type": "application/json" },
-                                      body: JSON.stringify({
-                                        id: m.id,
-                                        action: "set_orientation",
-                                        orientationStatus: nextOrientation,
-                                      }),
-                                    });
-                                    if (res.ok) {
-                                      setStatusMsg(
-                                        `Updated orientation for ${m.fullName} to ${nextOrientation}`
-                                      );
-                                      loadTabData();
-                                    }
-                                  }}
-                                  className="rounded-full border border-[#172E23]/20 bg-[#F5F4EE] px-3 py-1.5 text-xs font-medium text-[#172E23] transition-colors hover:bg-[#DCEB97]/50"
+                                  onClick={() => void restoreMember()}
+                                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#172E23]/25 bg-white px-3.5 text-xs font-medium text-[#172E23] transition-colors hover:bg-[#F5F4EE]"
                                 >
-                                  {m.orientationStatus === "attended"
-                                    ? "Unmark Orientation"
-                                    : "Mark Orientation"}
+                                  <ArchiveRestore className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Restore
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setMemberActionError("");
-                                    setRevokeReason("");
-                                    setRevokeMember(m);
-                                  }}
-                                  className="rounded-full border border-red-700/30 bg-white px-3.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                              ) : (
+                                <Link
+                                  href={`/admin/members/${m.id}`}
+                                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#172E23]/20 bg-white px-3.5 text-xs font-medium text-[#172E23] transition-colors hover:bg-[#F5F4EE]"
                                 >
-                                  Revoke &amp; Archive
-                                </button>
-                              </>
-                            )}
-                            {(m.isArchived || m.isRevoked) &&
-                              (!m.isRevoked || admin?.role === "super_admin") && (
+                                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                                  View Profile
+                                </Link>
+                              )
+                            ) : m.approvalStatus !== "approved" && canApprove ? (
                               <button
                                 type="button"
-                                onClick={async () => {
-                                  const res = await fetch("/api/admin/members", {
-                                    method: "PATCH",
-                                    headers: { "Content-Type": "application/json" },
-                                    body: JSON.stringify({
-                                      id: m.id,
-                                      action: "restore",
-                                    }),
-                                  });
-                                  const d = await res.json();
-                                  if (!res.ok) {
-                                    const msg = d.error || "Unable to restore record.";
-                                    setStatusMsg(msg);
-                                    toast.error(msg);
-                                    return;
-                                  }
-                                  const msg = `Restored ${m.fullName} to Pending review.`;
-                                  setStatusMsg(msg);
-                                  toast.success(msg);
-                                  loadTabData();
-                                }}
-                                className="rounded-full border border-[#172E23]/25 bg-white px-3.5 py-1.5 text-xs font-medium text-[#172E23] hover:bg-[#F5F4EE]"
+                                disabled={memberActionLoading}
+                                onClick={() => void approveMember()}
+                                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#172E23] px-3.5 text-xs font-medium text-white transition-colors hover:bg-[#202520] disabled:opacity-60"
                               >
-                                Restore
+                                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                Approve
                               </button>
-                            )}
-                            {admin && canDeleteMembers(admin.role) && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setMemberDeleteError("");
-                                  setDeleteTargets([
-                                    {
-                                      id: m.id,
-                                      fullName: m.fullName,
-                                      membershipNumber: m.membershipNumber,
-                                    },
-                                  ]);
-                                }}
-                                className="inline-flex items-center gap-1 rounded-full border border-red-700/35 bg-red-50 px-3.5 py-1.5 text-xs font-medium text-red-700 transition-colors hover:bg-red-100"
+                            ) : (
+                              <Link
+                                href={`/admin/members/${m.id}`}
+                                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#172E23]/20 bg-white px-3.5 text-xs font-medium text-[#172E23] transition-colors hover:bg-[#F5F4EE]"
                               >
-                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                Delete Member
-                              </button>
+                                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                                View Profile
+                              </Link>
                             )}
+                            <MemberActionsDropdown
+                              recordTitle={m.fullName}
+                              items={menuItems}
+                            />
                           </div>
                         </td>
                       </tr>
@@ -1969,6 +2198,12 @@ export function AdminPortalClient({
                 </div>
               </div>
             )}
+
+            <ResendApprovalEmailModal
+              target={resendTarget}
+              onClose={() => setResendTarget(null)}
+              onComplete={loadTabData}
+            />
 
             <DeleteMembersConfirmModal
               open={deleteTargets.length > 0}

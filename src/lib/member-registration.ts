@@ -115,12 +115,7 @@ export async function approveMemberInTransaction(
 
   // Idempotent guard: repeated approval requests never issue a second ID
   if (member.approvalStatus === "approved" && member.membershipNumber) {
-    return {
-      member,
-      newlyIssued: false,
-      newlyApproved: false,
-      approvalRecordId: null as number | null,
-    };
+    return { member, newlyIssued: false };
   }
 
   const issuedNumber =
@@ -153,15 +148,12 @@ export async function approveMemberInTransaction(
     .where(eq(schema.members.id, memberId))
     .returning();
 
-  const insertedApprovalRecord = await tx
-    .insert(schema.membershipRecords)
-    .values({
-      memberId,
-      recordType: "approval",
-      notes: `Application approved by ${adminName}. Official Membership ID issued: ${issuedNumber}.`,
-      issuedByAdminId: adminId,
-    })
-    .returning({ id: schema.membershipRecords.id });
+  await tx.insert(schema.membershipRecords).values({
+    memberId,
+    recordType: "approval",
+    notes: `Application approved by ${adminName}. Official Membership ID issued: ${issuedNumber}.`,
+    issuedByAdminId: adminId,
+  });
 
   if (member.chapterId) {
     const existingActiveHistory = await tx
@@ -188,12 +180,7 @@ export async function approveMemberInTransaction(
     }
   }
 
-  return {
-    member: updated[0],
-    newlyIssued: !member.membershipNumber,
-    newlyApproved: true,
-    approvalRecordId: insertedApprovalRecord[0]?.id ?? null,
-  };
+  return { member: updated[0], newlyIssued: !member.membershipNumber };
 }
 
 export async function registerMemberWithDuplicateCheck(input: CreateMemberInput) {

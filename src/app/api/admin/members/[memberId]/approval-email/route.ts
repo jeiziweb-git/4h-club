@@ -18,17 +18,28 @@ export async function POST(
       return NextResponse.json({ error: "Invalid member ID." }, { status: 400 });
     }
 
+    let confirmUncertainRetry = false;
+    try {
+      const body = (await request.json()) as {
+        confirmUncertainRetry?: unknown;
+      };
+      confirmUncertainRetry = body?.confirmUncertainRetry === true;
+    } catch {
+      // Empty body is valid for standard retries
+    }
+
     const emailNotification = await resendMembershipApprovalEmail({
       memberId,
       actorAdminId: admin.adminId,
       ipAddress: getClientIp(request),
+      confirmUncertainRetry,
     });
 
     if (emailNotification.status === "failed") {
       return NextResponse.json(
         {
           ok: false,
-          error: "Notification email failed.",
+          error: "Approval email failed. Please retry.",
           emailNotification,
         },
         { status: 502 }
@@ -37,7 +48,7 @@ export async function POST(
 
     return NextResponse.json({
       ok: true,
-      message: "Approval notification submitted successfully.",
+      message: "Approval email submitted successfully.",
       emailNotification,
     });
   } catch (err) {
@@ -55,7 +66,7 @@ export async function POST(
     }
     console.error("Approval email resend error:", err);
     return NextResponse.json(
-      { error: "Failed to resend approval notification email." },
+      { error: "Approval email failed. Please retry." },
       { status: 500 }
     );
   }

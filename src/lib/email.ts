@@ -363,6 +363,10 @@ export function formatFailureCategoryLabel(
       return "Network error reaching email provider";
     case "provider_rejected":
       return "Email provider rejected the request";
+    case "unknown_outcome":
+      return "Previous email status could not be confirmed. Please check before resending.";
+    case "tracking_update_failed":
+      return "Email submitted to provider, but tracking update failed.";
     case "delivery_failed":
       return "Email delivery failed";
     default:
