@@ -18,6 +18,7 @@ import {
   permanentlyDeleteMembers,
 } from "@/lib/member-deletion";
 import { getClientIp } from "@/lib/rate-limit";
+import { getApprovalNotificationSummary } from "@/lib/approval-email-notification";
 
 const VALID_RELATIONSHIPS = new Set(["owner", "steward", "member_affiliated"]);
 
@@ -52,6 +53,7 @@ export async function GET(
       membershipRecords,
       allFarms,
       consentHistory,
+      approvalNotification,
     ] = await Promise.all([
       member.chapterId
         ? db
@@ -174,6 +176,7 @@ export async function GET(
         )
         .orderBy(desc(schema.auditLogs.createdAt))
         .limit(20),
+      getApprovalNotificationSummary(memberId),
     ]);
 
     const age = calculateAgeFromBirthDate(member.birthDate);
@@ -194,6 +197,7 @@ export async function GET(
       membershipRecords,
       allFarms,
       consentHistory,
+      approvalNotification,
     });
   } catch (err) {
     if (err instanceof Error && err.message === "UNAUTHORIZED") {

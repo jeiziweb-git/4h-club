@@ -484,3 +484,38 @@ export const membershipIdTemplates = pgTable(
   },
   (table) => [uniqueIndex("membership_id_templates_status_idx").on(table.status)]
 );
+
+export const memberEmailNotifications = pgTable(
+  "member_email_notifications",
+  {
+    id: serial("id").primaryKey(),
+    memberId: integer("member_id")
+      .notNull()
+      .references(() => members.id, { onDelete: "cascade" }),
+    notificationType: text("notification_type").notNull(), // membership_approval
+    status: text("status").notNull().default("sending"), // sending | sent | failed
+    providerMessageId: text("provider_message_id"),
+    attemptCount: integer("attempt_count").notNull().default(1),
+    failureCategory: text("failure_category"),
+    lastAttemptedAt: timestamp("last_attempted_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("member_email_notifications_member_type_idx").on(
+      table.memberId,
+      table.notificationType
+    ),
+    index("member_email_notifications_status_idx").on(
+      table.status,
+      table.lastAttemptedAt
+    ),
+  ]
+);

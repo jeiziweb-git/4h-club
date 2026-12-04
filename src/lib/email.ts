@@ -287,3 +287,201 @@ export async function sendDigitalIdOtpEmail(
     fetchImpl
   );
 }
+
+export const MEMBERSHIP_APPROVAL_SUBJECT =
+  "Welcome to the 4-H Club! Your Membership Is Approved";
+export const DIGITAL_ID_PORTAL_URL = `${PRODUCTION_APP_URL}/membership/digital-id`;
+
+export function classifyEmailFailureCategory(err: unknown): string {
+  if (err instanceof EmailDeliveryError) {
+    if (err.statusCode === 503) return "not_configured";
+    if (err.statusCode === 504) return "timeout";
+    if (err.message.startsWith("Network error")) return "network_error";
+    if (err.message.startsWith("Brevo")) return "provider_rejected";
+  }
+  return "delivery_failed";
+}
+
+export function buildMembershipApprovalEmail({
+  firstName,
+  membershipNumber,
+  chapterName,
+  assetBaseUrl = getPublicEmailAssetBaseUrl(),
+}: {
+  firstName: string;
+  membershipNumber: string;
+  chapterName?: string | null;
+  assetBaseUrl?: string;
+}): { subject: string; htmlContent: string; textContent: string } {
+  const cleanFirstName = firstName.trim() || "Member";
+  const cleanChapter = chapterName?.trim() || "";
+  const safeFirstName = escapeHtml(cleanFirstName);
+  const safeMemberNo = escapeHtml(membershipNumber);
+  const safeChapter = cleanChapter ? escapeHtml(cleanChapter) : "";
+  const cleanBaseUrl = assetBaseUrl.replace(/\/+$/, "");
+  const logoUrl = `${cleanBaseUrl}/images/4h-calapan-logo.png`;
+  const subject = MEMBERSHIP_APPROVAL_SUBJECT;
+
+  const textLines = [
+    "4-H Club Calapan City Federation",
+    "ANGAT KABATAAN, SAKALAPAN!",
+    "",
+    "Welcome to the 4-H Club!",
+    "",
+    `Congratulations, ${cleanFirstName}!`,
+    "",
+    "Your membership application has been officially approved.",
+    "Welcome to the 4-H Club Calapan City Federation!",
+    "",
+    "Membership Status: Approved",
+    `Official Membership ID Number: ${membershipNumber}`,
+    ...(cleanChapter ? [`Chapter: ${cleanChapter}`] : []),
+    "",
+    "Access My Digital ID:",
+    DIGITAL_ID_PORTAL_URL,
+    "",
+    "To view your Digital Membership ID, enter your Membership ID Number and registered email to receive a one-time verification code.",
+    "",
+    "Make the Best Better",
+    "Learning by Doing",
+    "4-H Club Calapan City Federation",
+    PRODUCTION_APP_URL,
+  ];
+
+  const htmlContent = `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${subject}</title>
+  </head>
+  <body style="margin:0;padding:24px 12px;background-color:#FFFEF9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,Helvetica,sans-serif;color:#19452E;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:580px;margin:0 auto;background-color:#FFFFFF;border:1px solid #E3E8DF;border-radius:16px;overflow:hidden;">
+      <tr>
+        <td style="background-color:#19452E;padding:22px 28px;">
+          <table role="presentation" cellspacing="0" cellpadding="0" width="100%">
+            <tr>
+              <td width="52" valign="middle" style="padding-right:14px;">
+                <img
+                  src="${escapeHtml(logoUrl)}"
+                  alt="4-H Club Calapan City Federation"
+                  width="44"
+                  height="44"
+                  style="display:block;width:44px;height:44px;border-radius:9999px;background-color:#FFFEF9;padding:2px;border:0;"
+                />
+              </td>
+              <td valign="middle">
+                <p style="margin:0;font-size:15px;line-height:1.3;font-weight:700;color:#FFFEF9;">
+                  4-H Club Calapan City Federation
+                </p>
+                <p style="margin:3px 0 0;font-size:11px;line-height:1.3;letter-spacing:0.12em;text-transform:uppercase;color:#DCEB97;font-weight:600;">
+                  ANGAT KABATAAN, SAKALAPAN!
+                </p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:30px 28px 26px;">
+          <h1 style="margin:0 0 14px;font-size:23px;line-height:1.25;font-weight:700;color:#19452E;">
+            Welcome to the 4-H Club!
+          </h1>
+          <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#1D2A22;">
+            Congratulations, <strong>${safeFirstName}</strong>!
+          </p>
+          <p style="margin:0 0 8px;font-size:14px;line-height:1.6;color:#2E3B32;">
+            Your membership application has been officially approved.
+          </p>
+          <p style="margin:0 0 22px;font-size:14px;line-height:1.6;color:#2E3B32;">
+            Welcome to the 4-H Club Calapan City Federation!
+          </p>
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 24px;background-color:#F5F4EE;border:1px solid #D5E2CB;border-radius:12px;">
+            <tr>
+              <td style="padding:18px 20px;">
+                <p style="margin:0 0 10px;font-size:11px;line-height:1.3;letter-spacing:0.12em;text-transform:uppercase;color:#65725C;font-weight:700;">
+                  Membership Status
+                </p>
+                <p style="margin:0 0 14px;font-size:15px;line-height:1.3;font-weight:700;color:#19452E;">
+                  Approved
+                </p>
+                <p style="margin:0 0 4px;font-size:11px;line-height:1.3;letter-spacing:0.12em;text-transform:uppercase;color:#65725C;font-weight:700;">
+                  Official Membership ID Number
+                </p>
+                <p style="margin:0${safeChapter ? " 0 14px" : ""};font-family:'Courier New',Courier,monospace;font-size:20px;line-height:1.25;font-weight:700;letter-spacing:0.06em;color:#19452E;">
+                  ${safeMemberNo}
+                </p>${
+                  safeChapter
+                    ? `
+                <p style="margin:0 0 4px;font-size:11px;line-height:1.3;letter-spacing:0.12em;text-transform:uppercase;color:#65725C;font-weight:700;">
+                  Assigned Chapter
+                </p>
+                <p style="margin:0;font-size:14px;line-height:1.4;font-weight:600;color:#1D2A22;">
+                  ${safeChapter}
+                </p>`
+                    : ""
+                }
+              </td>
+            </tr>
+          </table>
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 22px;">
+            <tr>
+              <td align="center">
+                <a
+                  href="${DIGITAL_ID_PORTAL_URL}"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style="display:inline-block;padding:13px 26px;background-color:#19452E;color:#FFFEF9;font-size:14px;font-weight:700;line-height:1.2;text-decoration:none;border-radius:9999px;"
+                >
+                  Access My Digital ID
+                </a>
+              </td>
+            </tr>
+          </table>
+          <p style="margin:0;padding:14px 16px;background-color:#FFFEF9;border:1px solid #E8ECE4;border-radius:10px;font-size:12px;line-height:1.6;color:#4B5749;">
+            To view your Digital Membership ID, open the link above and enter your Official Membership ID Number and registered email address to verify with a one-time code.
+          </p>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:18px 28px;background-color:#FFFEF9;border-top:1px solid #E8ECE4;font-size:12px;line-height:1.6;color:#5A6858;">
+          <p style="margin:0;font-weight:600;color:#19452E;">
+            Make the Best Better &middot; Learning by Doing
+          </p>
+          <p style="margin:4px 0 0;">
+            4-H Club Calapan City Federation &middot;
+            <a href="${PRODUCTION_APP_URL}" style="color:#19452E;text-decoration:underline;">${PRODUCTION_APP_URL}</a>
+          </p>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+  return { subject, htmlContent, textContent: textLines.join("\n") };
+}
+
+export async function sendMembershipApprovalEmail(
+  params: {
+    toEmail: string;
+    firstName: string;
+    recipientName?: string;
+    membershipNumber: string;
+    chapterName?: string | null;
+  },
+  fetchImpl: typeof fetch = fetch
+): Promise<{ messageId: string | null }> {
+  const { subject, htmlContent, textContent } =
+    buildMembershipApprovalEmail(params);
+  return sendTransactionalEmail(
+    {
+      toEmail: params.toEmail,
+      toName: params.recipientName || params.firstName,
+      subject,
+      htmlContent,
+      textContent,
+      tags: ["membership-approval"],
+    },
+    fetchImpl
+  );
+}

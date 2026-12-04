@@ -23,6 +23,7 @@ import {
   MemberNotFoundError,
   permanentlyDeleteMembers,
 } from "@/lib/member-deletion";
+import { sendInitialMembershipApprovalEmail } from "@/lib/approval-email-notification";
 
 export async function GET(request: Request) {
   try {
@@ -624,7 +625,20 @@ export async function PATCH(request: Request) {
         },
       });
 
-      return NextResponse.json({ item: approvedMember, newlyIssued });
+      const emailNotification = newlyIssued
+        ? await sendInitialMembershipApprovalEmail(approvedMember.id)
+        : {
+            status: "already_sent" as const,
+            messageId: null,
+            failureCategory: null,
+            attemptCount: 1,
+          };
+
+      return NextResponse.json({
+        item: approvedMember,
+        newlyIssued,
+        emailNotification,
+      });
     }
 
     const updates: Partial<typeof schema.members.$inferInsert> = {
@@ -741,7 +755,15 @@ export async function POST(request: Request) {
       ipAddress: getClientIp(request),
     });
 
-    return NextResponse.json({ item: member, flagged }, { status: 201 });
+    const emailNotification =
+      member.approvalStatus === "approved"
+        ? await sendInitialMembershipApprovalEmail(member.id)
+        : null;
+
+    return NextResponse.json(
+      { item: member, flagged, emailNotification },
+      { status: 201 }
+    );
   } catch (err) {
     if (err instanceof Error && err.message === "UNAUTHORIZED") {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

@@ -2,11 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildDigitalIdOtpEmail,
+  buildMembershipApprovalEmail,
+  classifyEmailFailureCategory,
+  DIGITAL_ID_PORTAL_URL,
   EmailDeliveryError,
   getBrevoConfig,
   isBrevoConfigured,
+  MEMBERSHIP_APPROVAL_SUBJECT,
   OTP_EXPIRATION_MINUTES,
   sendDigitalIdOtpEmail,
+  sendMembershipApprovalEmail,
 } from "../email";
 
 test("getBrevoConfig and isBrevoConfigured require BREVO_API_KEY and BREVO_FROM_EMAIL", () => {
@@ -43,6 +48,89 @@ test("getBrevoConfig and isBrevoConfigured require BREVO_API_KEY and BREVO_FROM_
 
     if (prevName === undefined) delete process.env.BREVO_FROM_NAME;
     else process.env.BREVO_FROM_NAME = prevName;
+  }
+});
+
+test("buildMembershipApprovalEmail includes 4-H branding, ID, optional chapter, and Digital ID link without sensitive PII", () => {
+  const { subject, htmlContent, textContent } = buildMembershipApprovalEmail({
+    firstName: "Maria",
+    membershipNumber: "4H-20261205001",
+    chapterName: "Guinobatan Chapter",
+    assetBaseUrl: "https://4hclubcalapan.org",
+  });
+
+  assert.equal(subject, MEMBERSHIP_APPROVAL_SUBJECT);
+  assert.ok(htmlContent.includes("Welcome to the 4-H Club!"));
+  assert.ok(htmlContent.includes("ANGAT KABATAAN, SAKALAPAN!"));
+  assert.ok(htmlContent.includes("Congratulations, <strong>Maria</strong>!"));
+  assert.ok(htmlContent.includes("4H-20261205001"));
+  assert.ok(htmlContent.includes("Guinobatan Chapter"));
+  assert.ok(htmlContent.includes(DIGITAL_ID_PORTAL_URL));
+  assert.ok(htmlContent.includes("Access My Digital ID"));
+  assert.ok(htmlContent.includes("Make the Best Better"));
+  assert.ok(htmlContent.includes("Learning by Doing"));
+  assert.ok(textContent.includes("4H-20261205001"));
+  assert.ok(textContent.includes("Guinobatan Chapter"));
+  assert.ok(textContent.includes("https://4hclubcalapan.org/membership/digital-id"));
+
+  const withoutChapter = buildMembershipApprovalEmail({
+    firstName: "Juan",
+    membershipNumber: "4H-20261205002",
+  });
+  assert.ok(!withoutChapter.htmlContent.includes("Assigned Chapter"));
+  assert.ok(!withoutChapter.textContent.includes("Chapter:"));
+});
+
+test("sendMembershipApprovalEmail sends via Brevo and classifyEmailFailureCategory classifies errors", async () => {
+  const prevKey = process.env.BREVO_API_KEY;
+  const prevEmail = process.env.BREVO_FROM_EMAIL;
+
+  try {
+    process.env.BREVO_API_KEY = "xkeysib-test-key";
+    process.env.BREVO_FROM_EMAIL = "no-reply@4hclubcalapan.org";
+
+    let capturedBody = "";
+    const mockFetch: typeof fetch = async (_input, init) => {
+      capturedBody = String(init?.body ?? "");
+      return new Response(JSON.stringify({ messageId: "<approval-1@brevo>" }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const res = await sendMembershipApprovalEmail(
+      {
+        toEmail: "maria@example.com",
+        firstName: "Maria",
+        recipientName: "Maria Santos",
+        membershipNumber: "4H-20261205001",
+        chapterName: "Guinobatan Chapter",
+      },
+      mockFetch
+    );
+    assert.equal(res.messageId, "<approval-1@brevo>");
+    const parsed = JSON.parse(capturedBody);
+    assert.deepEqual(parsed.tags, ["membership-approval"]);
+    assert.equal(parsed.subject, MEMBERSHIP_APPROVAL_SUBJECT);
+
+    assert.equal(
+      classifyEmailFailureCategory(new EmailDeliveryError("missing", 503)),
+      "not_configured"
+    );
+    assert.equal(
+      classifyEmailFailureCategory(new EmailDeliveryError("timeout", 504)),
+      "timeout"
+    );
+    assert.equal(
+      classifyEmailFailureCategory(new EmailDeliveryError("Brevo delivery failed (400): bad", 502)),
+      "provider_rejected"
+    );
+  } finally {
+    if (prevKey === undefined) delete process.env.BREVO_API_KEY;
+    else process.env.BREVO_API_KEY = prevKey;
+
+    if (prevEmail === undefined) delete process.env.BREVO_FROM_EMAIL;
+    else process.env.BREVO_FROM_EMAIL = prevEmail;
   }
 });
 
@@ -148,5 +236,88 @@ test("sendDigitalIdOtpEmail posts to Brevo v3 API and throws EmailDeliveryError 
 
     if (prevName === undefined) delete process.env.BREVO_FROM_NAME;
     else process.env.BREVO_FROM_NAME = prevName;
+  }
+});
+
+test("buildMembershipApprovalEmail includes 4-H branding, ID, optional chapter, and Digital ID link without sensitive PII", () => {
+  const { subject, htmlContent, textContent } = buildMembershipApprovalEmail({
+    firstName: "Maria",
+    membershipNumber: "4H-20261205001",
+    chapterName: "Guinobatan Chapter",
+    assetBaseUrl: "https://4hclubcalapan.org",
+  });
+
+  assert.equal(subject, MEMBERSHIP_APPROVAL_SUBJECT);
+  assert.ok(htmlContent.includes("Welcome to the 4-H Club!"));
+  assert.ok(htmlContent.includes("ANGAT KABATAAN, SAKALAPAN!"));
+  assert.ok(htmlContent.includes("Congratulations, <strong>Maria</strong>!"));
+  assert.ok(htmlContent.includes("4H-20261205001"));
+  assert.ok(htmlContent.includes("Guinobatan Chapter"));
+  assert.ok(htmlContent.includes(DIGITAL_ID_PORTAL_URL));
+  assert.ok(htmlContent.includes("Access My Digital ID"));
+  assert.ok(htmlContent.includes("Make the Best Better"));
+  assert.ok(htmlContent.includes("Learning by Doing"));
+  assert.ok(textContent.includes("4H-20261205001"));
+  assert.ok(textContent.includes("Guinobatan Chapter"));
+  assert.ok(textContent.includes("https://4hclubcalapan.org/membership/digital-id"));
+
+  const withoutChapter = buildMembershipApprovalEmail({
+    firstName: "Juan",
+    membershipNumber: "4H-20261205002",
+  });
+  assert.ok(!withoutChapter.htmlContent.includes("Assigned Chapter"));
+  assert.ok(!withoutChapter.textContent.includes("Chapter:"));
+});
+
+test("sendMembershipApprovalEmail sends via Brevo and classifyEmailFailureCategory classifies errors", async () => {
+  const prevKey = process.env.BREVO_API_KEY;
+  const prevEmail = process.env.BREVO_FROM_EMAIL;
+
+  try {
+    process.env.BREVO_API_KEY = "xkeysib-test-key";
+    process.env.BREVO_FROM_EMAIL = "no-reply@4hclubcalapan.org";
+
+    let capturedBody = "";
+    const mockFetch: typeof fetch = async (_input, init) => {
+      capturedBody = String(init?.body ?? "");
+      return new Response(JSON.stringify({ messageId: "<approval-1@brevo>" }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const res = await sendMembershipApprovalEmail(
+      {
+        toEmail: "maria@example.com",
+        firstName: "Maria",
+        recipientName: "Maria Santos",
+        membershipNumber: "4H-20261205001",
+        chapterName: "Guinobatan Chapter",
+      },
+      mockFetch
+    );
+    assert.equal(res.messageId, "<approval-1@brevo>");
+    const parsed = JSON.parse(capturedBody);
+    assert.deepEqual(parsed.tags, ["membership-approval"]);
+    assert.equal(parsed.subject, MEMBERSHIP_APPROVAL_SUBJECT);
+
+    assert.equal(
+      classifyEmailFailureCategory(new EmailDeliveryError("missing", 503)),
+      "not_configured"
+    );
+    assert.equal(
+      classifyEmailFailureCategory(new EmailDeliveryError("timeout", 504)),
+      "timeout"
+    );
+    assert.equal(
+      classifyEmailFailureCategory(new EmailDeliveryError("Brevo delivery failed (400): bad", 502)),
+      "provider_rejected"
+    );
+  } finally {
+    if (prevKey === undefined) delete process.env.BREVO_API_KEY;
+    else process.env.BREVO_API_KEY = prevKey;
+
+    if (prevEmail === undefined) delete process.env.BREVO_FROM_EMAIL;
+    else process.env.BREVO_FROM_EMAIL = prevEmail;
   }
 });

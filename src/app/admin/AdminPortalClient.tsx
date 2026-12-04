@@ -1100,14 +1100,23 @@ export function AdminPortalClient({
                                 approvalStatus: "approved",
                               }),
                             });
-                            const d = await res.json();
+                            const d = (await res.json()) as {
+                              error?: string;
+                              item: { fullName: string; membershipNumber: string };
+                              emailNotification?: { status?: string };
+                            };
                             if (!res.ok) {
                               setStatusMsg(d.error || "Unable to approve member.");
                               return;
                             }
-                            setStatusMsg(
-                              `Approved ${d.item.fullName} — Official ID: ${d.item.membershipNumber}`
-                            );
+                            const feedback =
+                              d.emailNotification?.status === "sent"
+                                ? `Member approved. Notification email submitted. (${d.item.membershipNumber})`
+                                : d.emailNotification?.status === "failed"
+                                  ? `Member approved, but notification email could not be sent. (${d.item.membershipNumber})`
+                                  : `Approved ${d.item.fullName} — Official ID: ${d.item.membershipNumber}`;
+                            setStatusMsg(feedback);
+                            toast.success(feedback);
                             loadTabData();
                           } finally {
                             setMemberActionLoading(false);
@@ -1516,14 +1525,26 @@ export function AdminPortalClient({
                                             approvalStatus: "approved",
                                           }),
                                         });
-                                        const d = await res.json();
+                                        const d = (await res.json()) as {
+                                          error?: string;
+                                          item: {
+                                            fullName: string;
+                                            membershipNumber: string;
+                                          };
+                                          emailNotification?: { status?: string };
+                                        };
                                         if (!res.ok) {
                                           setStatusMsg(d.error || "Unable to approve member.");
                                           return;
                                         }
-                                        setStatusMsg(
-                                          `Approved ${d.item.fullName} — Official ID: ${d.item.membershipNumber}`
-                                        );
+                                        const feedback =
+                                          d.emailNotification?.status === "sent"
+                                            ? `Member approved. Notification email submitted. (${d.item.membershipNumber})`
+                                            : d.emailNotification?.status === "failed"
+                                              ? `Member approved, but notification email could not be sent. (${d.item.membershipNumber})`
+                                              : `Approved ${d.item.fullName} — Official ID: ${d.item.membershipNumber}`;
+                                        setStatusMsg(feedback);
+                                        toast.success(feedback);
                                         loadTabData();
                                       } finally {
                                         setMemberActionLoading(false);

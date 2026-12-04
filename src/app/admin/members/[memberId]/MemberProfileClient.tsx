@@ -174,6 +174,15 @@ interface MemberProfilePayload {
     details: Record<string, unknown> | null;
     createdAt: string;
   }>;
+  approvalNotification?: {
+    status: "sending" | "sent" | "failed";
+    providerMessageId: string | null;
+    attemptCount: number;
+    maxAttempts: number;
+    failureCategory: string | null;
+    lastAttemptedAt: string;
+    sentAt: string | null;
+  } | null;
 }
 
 const RELATIONSHIP_LABELS: Record<string, string> = {
@@ -204,6 +213,7 @@ export function MemberProfileClient({
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+  const [retryEmailBusy, setRetryEmailBusy] = useState(false);
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -1194,6 +1204,107 @@ export function MemberProfileClient({
                     </div>
                   </dl>
                 </div>
+
+                {m.approvalStatus === "approved" && !m.isRevoked && !m.isArchived && (
+                  <div className="rounded-2xl border border-[#172E23]/12 bg-white p-6 md:col-span-2">
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <h2 className="text-sm font-semibold uppercase tracking-[0.12em] text-[#828D6C]">
+                          Approval Notification Email
+                        </h2>
+                        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-0.5 font-semibold capitalize ${
+                              data?.approvalNotification?.status === "sent"
+                                ? "bg-[#DCEB97] text-[#172E23]"
+                                : data?.approvalNotification?.status === "failed"
+                                  ? "bg-red-100 text-red-800"
+                                  : "bg-[#F5F4EE] text-[#172E23]/75"
+                            }`}
+                          >
+                            {data?.approvalNotification?.status === "sent"
+                              ? "Sent"
+                              : data?.approvalNotification?.status === "failed"
+                                ? "Delivery Failed"
+                                : data?.approvalNotification?.status === "sending"
+                                  ? "Sending"
+                                  : "Not Sent"}
+                          </span>
+                          {data?.approvalNotification && (
+                            <span className="text-[#828D6C]">
+                              Attempts: {data.approvalNotification.attemptCount} /{" "}
+                              {data.approvalNotification.maxAttempts}
+                            </span>
+                          )}
+                          {data?.approvalNotification?.sentAt && (
+                            <span className="text-[#828D6C]">
+                              Sent{" "}
+                              {new Date(
+                                data.approvalNotification.sentAt
+                              ).toLocaleString()}
+                            </span>
+                          )}
+                          {data?.approvalNotification?.status === "failed" &&
+                            data.approvalNotification.failureCategory && (
+                              <span className="font-mono text-red-700">
+                                ({data.approvalNotification.failureCategory})
+                              </span>
+                            )}
+                        </div>
+                      </div>
+
+                      {isSuperAdmin &&
+                        data?.approvalNotification?.status !== "sent" &&
+                        data?.approvalNotification?.status !== "sending" &&
+                        (data?.approvalNotification?.attemptCount ?? 0) <
+                          (data?.approvalNotification?.maxAttempts ?? 3) && (
+                          <button
+                            type="button"
+                            disabled={retryEmailBusy}
+                            onClick={async () => {
+                              setRetryEmailBusy(true);
+                              try {
+                                const res = await fetch(
+                                  `/api/admin/members/${m.id}/approval-email`,
+                                  { method: "POST" }
+                                );
+                                const resData = (await res
+                                  .json()
+                                  .catch(() => ({}))) as {
+                                  ok?: boolean;
+                                  error?: string;
+                                  message?: string;
+                                };
+                                if (!res.ok || !resData.ok) {
+                                  toast.error(
+                                    resData.error ||
+                                      "Notification email could not be sent."
+                                  );
+                                } else {
+                                  toast.success(
+                                    resData.message ||
+                                      "Notification email submitted."
+                                  );
+                                }
+                                await loadProfile();
+                              } catch {
+                                toast.error(
+                                  "Network error while retrying approval notification."
+                                );
+                              } finally {
+                                setRetryEmailBusy(false);
+                              }
+                            }}
+                            className={UI.btnSecondary}
+                          >
+                            {retryEmailBusy
+                              ? "Sending..."
+                              : "Retry Approval Email"}
+                          </button>
+                        )}
+                    </div>
+                  </div>
+                )}
 
                 {/* Public Directory Visibility & Consent */}
                 <div className="rounded-2xl border border-[#172E23]/12 bg-white p-3.5 md:col-span-2 lg:p-6">
