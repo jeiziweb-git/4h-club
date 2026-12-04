@@ -25,6 +25,7 @@ import {
   User,
 } from "lucide-react";
 import { AdminModal } from "@/components/AdminModal";
+import { DeleteMembersConfirmModal } from "@/components/admin/DeleteMembersConfirmModal";
 import { IdCardPreview } from "@/components/id-card/IdCardRenderer";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { MemberAvatar } from "@/components/ui/MemberAvatar";
@@ -41,7 +42,7 @@ import {
   type IdCardMemberData,
   type IdTemplateRecord,
 } from "@/lib/id-template";
-import { canDownloadPrintableIds } from "@/lib/roles";
+import { canDeleteMembers, canDownloadPrintableIds } from "@/lib/roles";
 import { formatConsentSourceLabel } from "@/lib/membership-consent";
 import { getPublicDirectoryEligibilityStatus } from "@/lib/public-directory-eligibility";
 import { INTEREST_AREAS, SEX_ASSIGNED_AT_BIRTH_OPTIONS } from "@/lib/validation";
@@ -199,6 +200,10 @@ export function MemberProfileClient({
 }) {
   const canEditDetails = adminRole === "super_admin" || adminRole === "admin";
   const isSuperAdmin = adminRole === "super_admin";
+  const canDeleteMember = canDeleteMembers(adminRole ?? "");
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteLoading, setDeleteLoading] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -713,7 +718,7 @@ export function MemberProfileClient({
                         <span>Digital ID</span>
                       </button>
                     )}
-                  {(m.chapter || canEditDetails) && (
+                  {(m.chapter || canEditDetails || canDeleteMember) && (
                     <MobileRowActionMenu
                       recordTitle={m.fullName}
                       items={[
@@ -762,6 +767,18 @@ export function MemberProfileClient({
                               },
                             ]
                           : []),
+                        ...(canDeleteMember
+                          ? [
+                              {
+                                label: "Delete Member",
+                                tone: "danger" as const,
+                                onClick: () => {
+                                  setDeleteError("");
+                                  setDeleteModalOpen(true);
+                                },
+                              },
+                            ]
+                          : []),
                       ]}
                     />
                   )}
@@ -803,6 +820,19 @@ export function MemberProfileClient({
                       <Building2 className="h-4 w-4" aria-hidden="true" />
                       Chapter Workspace
                     </Link>
+                  )}
+                  {canDeleteMember && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeleteError("");
+                        setDeleteModalOpen(true);
+                      }}
+                      className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-red-700/35 bg-red-50 px-4 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      Delete Member
+                    </button>
                   )}
                 </div>
               </div>
@@ -2528,6 +2558,59 @@ export function MemberProfileClient({
           </div>
         </form>
       </AdminModal>
+
+      {m && (
+        <DeleteMembersConfirmModal
+          open={deleteModalOpen}
+          onClose={() => setDeleteModalOpen(false)}
+          targets={[
+            {
+              id: m.id,
+              fullName: m.fullName,
+              membershipNumber: m.membershipNumber,
+            },
+          ]}
+          loading={deleteLoading}
+          error={deleteError}
+          onConfirm={async () => {
+            setDeleteLoading(true);
+            setDeleteError("");
+            try {
+              const res = await fetch(`/api/admin/members/${m.id}`, {
+                method: "DELETE",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ confirmation: "DELETE" }),
+              });
+              const data = (await res.json().catch(() => ({}))) as {
+                error?: string;
+                orphanedFiles?: string[];
+              };
+              if (!res.ok) {
+                const msg = data.error || "Failed to delete member.";
+                setDeleteError(msg);
+                toast.error(msg);
+                return;
+              }
+              if (data.orphanedFiles && data.orphanedFiles.length > 0) {
+                toast.success(
+                  `Deleted ${m.fullName}. Note: ${data.orphanedFiles.length} storage file(s) flagged for later cleanup.`
+                );
+              } else {
+                toast.success(`Permanently deleted ${m.fullName}.`);
+              }
+              setDeleteModalOpen(false);
+              router.push("/admin?tab=members");
+              router.refresh();
+            } catch {
+              const msg = "Network error while deleting member.";
+              setDeleteError(msg);
+              toast.error(msg);
+            } finally {
+              setDeleteLoading(false);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

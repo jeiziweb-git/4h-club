@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { mediaUrlForKey } from "@/lib/media-storage";
@@ -17,6 +18,11 @@ import {
 } from "@/lib/member-registration";
 import { findBestDuplicateMatch } from "@/lib/duplicate-detection";
 import { getClientIp } from "@/lib/rate-limit";
+import {
+  MemberDeletionValidationError,
+  MemberNotFoundError,
+  permanentlyDeleteMembers,
+} from "@/lib/member-deletion";
 
 export async function GET(request: Request) {
   try {
@@ -765,6 +771,63 @@ export async function POST(request: Request) {
     console.error("Admin create member error:", err);
     return NextResponse.json(
       { error: "Failed to create member record." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    const admin = await requireAdminSession(["super_admin"]);
+
+    let body: { memberIds?: unknown; confirmation?: unknown } = {};
+    try {
+      body = (await request.json()) as {
+        memberIds?: unknown;
+        confirmation?: unknown;
+      };
+    } catch {
+      return NextResponse.json(
+        { error: "Request body is required." },
+        { status: 400 }
+      );
+    }
+
+    const result = await permanentlyDeleteMembers({
+      memberIds: body.memberIds,
+      confirmation: body.confirmation,
+      actorAdminId: admin.adminId,
+      mode: "bulk",
+      ipAddress: getClientIp(request),
+    });
+
+    revalidatePath("/admin");
+    revalidatePath("/admin/members");
+    revalidatePath("/members");
+    revalidatePath("/organization");
+    revalidatePath("/chapters");
+    revalidatePath("/farms");
+
+    return NextResponse.json({ ok: true, ...result });
+  } catch (err) {
+    if (err instanceof Error && err.message === "UNAUTHORIZED") {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (err instanceof Error && err.message === "FORBIDDEN") {
+      return NextResponse.json(
+        { error: "Forbidden: Super Admin access required." },
+        { status: 403 }
+      );
+    }
+    if (err instanceof MemberDeletionValidationError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
+    if (err instanceof MemberNotFoundError) {
+      return NextResponse.json({ error: err.message }, { status: 404 });
+    }
+    console.error("Admin bulk DELETE members error:", err);
+    return NextResponse.json(
+      { error: "Failed to permanently delete selected members." },
       { status: 500 }
     );
   }

@@ -51,3 +51,7 @@ export function canManageAdminAccounts(role: string): boolean {
 export function canViewAuditLogs(role: string): boolean {
   return role === "super_admin";
 }
+
+export function canDeleteMembers(role: string): boolean {
+  return role === "super_admin";
+}

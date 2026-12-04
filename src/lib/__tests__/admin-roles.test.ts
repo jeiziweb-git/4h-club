@@ -9,6 +9,7 @@ import {
   canManageWebsiteSettings,
   canPublishContent,
   canViewAuditLogs,
+  canDeleteMembers,
   getRoleLabel,
   isAdminRole,
 } from "../roles";
@@ -34,6 +35,7 @@ test("role permission matrix enforces least privilege", () => {
   assert.equal(canManageWebsiteSettings("super_admin"), true);
   assert.equal(canManageAdminAccounts("super_admin"), true);
   assert.equal(canViewAuditLogs("super_admin"), true);
+  assert.equal(canDeleteMembers("super_admin"), true);
 
   // admin: operational access only
   assert.equal(canApproveMembers("admin"), true);
@@ -43,6 +45,7 @@ test("role permission matrix enforces least privilege", () => {
   assert.equal(canManageWebsiteSettings("admin"), false);
   assert.equal(canManageAdminAccounts("admin"), false);
   assert.equal(canViewAuditLogs("admin"), false);
+  assert.equal(canDeleteMembers("admin"), false);
 
   // staff: limited draft/assist access only
   assert.equal(canApproveMembers("staff"), false);
@@ -52,4 +55,5 @@ test("role permission matrix enforces least privilege", () => {
   assert.equal(canManageWebsiteSettings("staff"), false);
   assert.equal(canManageAdminAccounts("staff"), false);
   assert.equal(canViewAuditLogs("staff"), false);
+  assert.equal(canDeleteMembers("staff"), false);
 });

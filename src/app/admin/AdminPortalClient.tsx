@@ -21,6 +21,10 @@ import {
   type PrintableMemberItem,
 } from "@/components/admin/BulkIdPrintDialog";
 import { BulkPublicDirectoryDialog } from "@/components/admin/BulkPublicDirectoryDialog";
+import {
+  DeleteMembersConfirmModal,
+  type DeleteMemberTarget,
+} from "@/components/admin/DeleteMembersConfirmModal";
 import { isEligibleForPublicDirectory } from "@/lib/public-directory-eligibility";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { MemberAvatar } from "@/components/ui/MemberAvatar";
@@ -32,7 +36,7 @@ import {
 import { PsgcAddressSelector } from "@/components/ui/PsgcAddressSelector";
 import { toast } from "@/components/ui/toast";
 import type { IdTemplateConfig } from "@/lib/id-template";
-import { canDownloadPrintableIds } from "@/lib/roles";
+import { canDeleteMembers, canDownloadPrintableIds } from "@/lib/roles";
 import {
   formatAreaHectares,
   formatAreaSqMeters,
@@ -519,6 +523,9 @@ export function AdminPortalClient({
   const [revokeReason, setRevokeReason] = useState("");
   const [memberActionLoading, setMemberActionLoading] = useState(false);
   const [memberActionError, setMemberActionError] = useState("");
+  const [deleteTargets, setDeleteTargets] = useState<DeleteMemberTarget[]>([]);
+  const [memberDeleteLoading, setMemberDeleteLoading] = useState(false);
+  const [memberDeleteError, setMemberDeleteError] = useState("");
   const [newMember, setNewMember] = useState({
     firstName: "",
     middleName: "",
@@ -876,6 +883,29 @@ export function AdminPortalClient({
                             Manage Public Directory ({selectedMemberIds.length})
                           </button>
                         )}
+                        {canDeleteMembers(admin.role) && (
+                          <button
+                            type="button"
+                            disabled={selectedMemberIds.length === 0}
+                            onClick={() => {
+                              setMobileExportOpen(false);
+                              setDeleteTargets(
+                                members
+                                  .filter((m) => selectedMemberIds.includes(m.id))
+                                  .map((m) => ({
+                                    id: m.id,
+                                    fullName: m.fullName,
+                                    membershipNumber: m.membershipNumber,
+                                  }))
+                              );
+                              setMemberDeleteError("");
+                            }}
+                            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full border border-red-700/30 bg-red-50 px-4 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:opacity-45"
+                          >
+                            <Trash2 className="h-4 w-4" aria-hidden="true" />
+                            Delete Selected Members ({selectedMemberIds.length})
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={selectedMemberIds.length === 0}
@@ -933,6 +963,28 @@ export function AdminPortalClient({
                     >
                       <Globe className="h-4 w-4" aria-hidden="true" />
                       Manage Public Directory ({selectedMemberIds.length})
+                    </button>
+                  )}
+                  {canDeleteMembers(admin.role) && (
+                    <button
+                      type="button"
+                      disabled={selectedMemberIds.length === 0}
+                      onClick={() => {
+                        setMemberDeleteError("");
+                        setDeleteTargets(
+                          members
+                            .filter((m) => selectedMemberIds.includes(m.id))
+                            .map((m) => ({
+                              id: m.id,
+                              fullName: m.fullName,
+                              membershipNumber: m.membershipNumber,
+                            }))
+                        );
+                      }}
+                      className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-red-700/35 bg-red-50 px-4 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      Delete Selected Members ({selectedMemberIds.length})
                     </button>
                   )}
                   <button
@@ -1136,6 +1188,22 @@ export function AdminPortalClient({
                         }
                         setStatusMsg(`Restored ${m.fullName}.`);
                         loadTabData();
+                      },
+                    });
+                  }
+                  if (admin && canDeleteMembers(admin.role)) {
+                    mobileActions.push({
+                      label: "Delete Member",
+                      tone: "danger",
+                      onClick: () => {
+                        setMemberDeleteError("");
+                        setDeleteTargets([
+                          {
+                            id: m.id,
+                            fullName: m.fullName,
+                            membershipNumber: m.membershipNumber,
+                          },
+                        ]);
                       },
                     });
                   }
@@ -1557,6 +1625,25 @@ export function AdminPortalClient({
                                 Restore
                               </button>
                             )}
+                            {admin && canDeleteMembers(admin.role) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMemberDeleteError("");
+                                  setDeleteTargets([
+                                    {
+                                      id: m.id,
+                                      fullName: m.fullName,
+                                      membershipNumber: m.membershipNumber,
+                                    },
+                                  ]);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-full border border-red-700/35 bg-red-50 px-3.5 py-1.5 text-xs font-medium text-red-700 transition-colors hover:bg-red-100"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                Delete Member
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1838,6 +1925,84 @@ export function AdminPortalClient({
                 </div>
               </div>
             )}
+
+            <DeleteMembersConfirmModal
+              open={deleteTargets.length > 0}
+              onClose={() => setDeleteTargets([])}
+              targets={deleteTargets}
+              loading={memberDeleteLoading}
+              error={memberDeleteError}
+              onConfirm={async () => {
+                if (deleteTargets.length === 0) return;
+                setMemberDeleteLoading(true);
+                setMemberDeleteError("");
+                const isSingle = deleteTargets.length === 1;
+                try {
+                  const res = await fetch(
+                    isSingle
+                      ? `/api/admin/members/${deleteTargets[0].id}`
+                      : "/api/admin/members",
+                    {
+                      method: "DELETE",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify(
+                        isSingle
+                          ? { confirmation: "DELETE" }
+                          : {
+                              memberIds: deleteTargets.map((t) => t.id),
+                              confirmation: "DELETE",
+                            }
+                      ),
+                    }
+                  );
+                  const data = (await res.json().catch(() => ({}))) as {
+                    error?: string;
+                    deletedCount?: number;
+                    deletedMemberIds?: number[];
+                    missingMemberIds?: number[];
+                    orphanedFiles?: string[];
+                  };
+                  if (!res.ok) {
+                    const msg = data.error || "Failed to delete member(s).";
+                    setMemberDeleteError(msg);
+                    toast.error(msg);
+                    return;
+                  }
+                  const deletedIds = new Set(
+                    data.deletedMemberIds ?? deleteTargets.map((t) => t.id)
+                  );
+                  setSelectedMemberIds((prev) =>
+                    prev.filter((id) => !deletedIds.has(id))
+                  );
+                  const count = data.deletedCount ?? deletedIds.size;
+                  const missingCount = data.missingMemberIds?.length ?? 0;
+                  const orphanCount = data.orphanedFiles?.length ?? 0;
+
+                  const summaryParts = [
+                    `Permanently deleted ${count} member${count === 1 ? "" : "s"}.`,
+                  ];
+                  if (missingCount > 0) {
+                    summaryParts.push(`${missingCount} already removed.`);
+                  }
+                  if (orphanCount > 0) {
+                    summaryParts.push(
+                      `${orphanCount} storage file(s) flagged for later cleanup.`
+                    );
+                  }
+                  const summary = summaryParts.join(" ");
+                  setStatusMsg(summary);
+                  toast.success(summary);
+                  setDeleteTargets([]);
+                  loadTabData();
+                } catch {
+                  const msg = "Network error while deleting member(s).";
+                  setMemberDeleteError(msg);
+                  toast.error(msg);
+                } finally {
+                  setMemberDeleteLoading(false);
+                }
+              }}
+            />
 
             {/* Revoke & Archive Confirmation Modal */}
             {revokeMember && (
