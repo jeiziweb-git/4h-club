@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { Download, Lock, Printer, ShieldCheck, User } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import { IdCardPreview } from "@/components/id-card/IdCardRenderer";
+import { PublicIdPrintDialog } from "@/components/id-card/PublicIdPrintDialog";
 import { StatusBadge } from "@/components/ui/badge";
 import { MemberIdPhotoUploader } from "@/components/ui/MemberIdPhotoUploader";
 import { toast } from "@/components/ui/toast";
@@ -66,6 +67,7 @@ export function DigitalIdClient() {
   const [publicVerify, setPublicVerify] = useState<PublicVerifyResult | null>(null);
   const [cardSide, setCardSide] = useState<"front" | "back">("front");
   const [downloadingSide, setDownloadingSide] = useState<"front" | "back" | null>(null);
+  const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
   const [photoUploading, setPhotoUploading] = useState(false);
   const [directoryUpdating, setDirectoryUpdating] = useState(false);
 
@@ -411,7 +413,7 @@ export function DigitalIdClient() {
       )}
 
       {step === "card" && card && (
-        <div className="mx-auto max-w-3xl space-y-6">
+        <div className="mx-auto max-w-5xl space-y-6">
           <div className="no-print flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-3">
               {card.activeTemplate ? (
@@ -447,7 +449,13 @@ export function DigitalIdClient() {
               )}
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={() => {
+                  if (card.activeTemplate) {
+                    setPrintPreviewOpen(true);
+                  } else {
+                    window.print();
+                  }
+                }}
                 className={UI.btnSecondary}
               >
                 <Printer className="h-4 w-4" aria-hidden="true" />
@@ -466,7 +474,8 @@ export function DigitalIdClient() {
 
           {card.activeTemplate ? (
             <div className="space-y-4">
-              <div className="no-print inline-flex rounded-full border border-[#172E23]/15 bg-white p-1">
+              {/* Mobile-only Front / Back segmented toggler */}
+              <div className="no-print inline-flex rounded-full border border-[#172E23]/15 bg-white p-1 md:hidden">
                 <button
                   type="button"
                   onClick={() => setCardSide("front")}
@@ -491,14 +500,21 @@ export function DigitalIdClient() {
                 </button>
               </div>
 
-              <div className="print-card space-y-6">
-                <div className={cardSide === "front" ? "block" : "hidden print:block"}>
+              {/* Desktop: Side-by-side Front & Back; Mobile: Single active side */}
+              <div className="print-card grid grid-cols-1 gap-6 md:grid-cols-2">
+                <div className={cardSide === "front" ? "block min-w-0" : "hidden min-w-0 md:block"}>
+                  <p className="mb-2 hidden text-xs font-semibold uppercase tracking-wider text-[#828D6C] md:block">
+                    Front of ID
+                  </p>
                   <IdCardPreview
                     side={card.activeTemplate.config.front}
                     member={card}
                   />
                 </div>
-                <div className={cardSide === "back" ? "block" : "hidden print:block"}>
+                <div className={cardSide === "back" ? "block min-w-0" : "hidden min-w-0 md:block"}>
+                  <p className="mb-2 hidden text-xs font-semibold uppercase tracking-wider text-[#828D6C] md:block">
+                    Back of ID
+                  </p>
                   <IdCardPreview
                     side={card.activeTemplate.config.back}
                     member={card}
@@ -815,6 +831,20 @@ export function DigitalIdClient() {
               </div>
             )}
           </section>
+
+          {card.activeTemplate && (
+            <PublicIdPrintDialog
+              open={printPreviewOpen}
+              onClose={() => setPrintPreviewOpen(false)}
+              initialCard={card}
+              onSessionExpired={() => {
+                setCard(null);
+                setOtp("");
+                setStep("request");
+                setError("Your Digital ID session has expired. Please verify again.");
+              }}
+            />
+          )}
         </div>
       )}
     </div>
