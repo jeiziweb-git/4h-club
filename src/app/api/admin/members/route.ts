@@ -23,7 +23,10 @@ import {
   MemberNotFoundError,
   permanentlyDeleteMembers,
 } from "@/lib/member-deletion";
-import { sendInitialMembershipApprovalEmail } from "@/lib/approval-email-notification";
+import {
+  resetApprovalNotificationForRestore,
+  sendInitialMembershipApprovalEmail,
+} from "@/lib/approval-email-notification";
 
 export async function GET(request: Request) {
   try {
@@ -434,6 +437,7 @@ export async function PATCH(request: Request) {
         const updated = await tx
           .update(schema.members)
           .set({
+            approvalStatus: "pending",
             isRevoked: true,
             revokedAt: new Date(),
             revocationReason: reason,
@@ -443,6 +447,8 @@ export async function PATCH(request: Request) {
             archiveReason: reason,
             archivedByAdminId: admin.adminId,
             registrationStatus: "archived",
+            otpCodeHash: null,
+            otpExpiresAt: null,
             updatedAt: new Date(),
           })
           .where(eq(schema.members.id, target.id))
@@ -519,6 +525,13 @@ export async function PATCH(request: Request) {
     }
 
     if (body.action === "restore") {
+      if (target.isRevoked && admin.role !== "super_admin") {
+        return NextResponse.json(
+          { error: "Only Super Admin can restore a revoked member." },
+          { status: 403 }
+        );
+      }
+
       const activeMembers = await db
         .select({
           id: schema.members.id,
@@ -583,7 +596,10 @@ export async function PATCH(request: Request) {
         .set({
           isArchived: false,
           isRevoked: false,
+          approvalStatus: "pending",
           registrationStatus: target.membershipNumber ? "submitted" : "under_review",
+          otpCodeHash: null,
+          otpExpiresAt: null,
           updatedAt: new Date(),
         })
         .where(eq(schema.members.id, target.id))
@@ -592,9 +608,15 @@ export async function PATCH(request: Request) {
       await db.insert(schema.membershipRecords).values({
         memberId: target.id,
         recordType: "status_update",
-        notes: `Record restored from archive by ${admin.name}.`,
+        notes: target.isRevoked
+          ? `Revoked member restored to pending review by ${admin.name}.`
+          : `Record restored from archive by ${admin.name}.`,
         issuedByAdminId: admin.adminId,
       });
+
+      if (target.isRevoked) {
+        await resetApprovalNotificationForRestore(target.id);
+      }
 
       await recordAuditLog({
         actorType: "admin",
@@ -602,6 +624,7 @@ export async function PATCH(request: Request) {
         action: "member.restored",
         entityType: "member",
         entityId: target.id,
+        details: { wasRevoked: target.isRevoked },
       });
 
       return NextResponse.json({ item: updated[0] });

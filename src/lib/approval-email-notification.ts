@@ -71,6 +71,30 @@ async function resolveMemberChapterName(
   return fallback || null;
 }
 
+export async function resetApprovalNotificationForRestore(
+  memberId: number
+): Promise<void> {
+  try {
+    const db = await getDb();
+    await db
+      .delete(schema.memberEmailNotifications)
+      .where(
+        and(
+          eq(schema.memberEmailNotifications.memberId, memberId),
+          eq(
+            schema.memberEmailNotifications.notificationType,
+            APPROVAL_NOTIFICATION_TYPE
+          )
+        )
+      );
+  } catch (err) {
+    if (isUndefinedTableError(err)) {
+      return;
+    }
+    console.error("Failed to reset approval notification on restore:", err);
+  }
+}
+
 export async function getApprovalNotificationSummary(
   memberId: number
 ): Promise<ApprovalNotificationSummary | null> {

@@ -1178,9 +1178,12 @@ export function AdminPortalClient({
                       },
                     });
                   }
-                  if (m.isArchived) {
+                  if (
+                    (m.isArchived || m.isRevoked) &&
+                    (!m.isRevoked || admin?.role === "super_admin")
+                  ) {
                     mobileActions.push({
-                      label: "Restore Record",
+                      label: m.isRevoked ? "Restore to Pending" : "Restore Record",
                       onClick: async () => {
                         const res = await fetch("/api/admin/members", {
                           method: "PATCH",
@@ -1192,10 +1195,14 @@ export function AdminPortalClient({
                         });
                         const d = await res.json();
                         if (!res.ok) {
-                          setStatusMsg(d.error || "Unable to restore record.");
+                          const msg = d.error || "Unable to restore record.";
+                          setStatusMsg(msg);
+                          toast.error(msg);
                           return;
                         }
-                        setStatusMsg(`Restored ${m.fullName}.`);
+                        const msg = `Restored ${m.fullName} to Pending review.`;
+                        setStatusMsg(msg);
+                        toast.success(msg);
                         loadTabData();
                       },
                     });
@@ -1218,7 +1225,7 @@ export function AdminPortalClient({
                   }
 
                   const badgeLabel = m.isRevoked
-                    ? "Revoked"
+                    ? "Pending (Revoked)"
                     : m.isArchived
                       ? "Archived"
                       : m.pendingFlag
@@ -1461,9 +1468,15 @@ export function AdminPortalClient({
                         </td>
                         <td className="px-4 py-3 text-xs">
                           <div className="flex flex-wrap gap-1.5">
-                            <span className="inline-flex rounded-full bg-[#F5F4EE] px-2.5 py-0.5 font-medium capitalize text-[#172E23]">
-                              {m.approvalStatus}
-                            </span>
+                            {m.isRevoked ? (
+                              <span className="inline-flex rounded-full bg-red-100 px-2.5 py-0.5 font-medium text-red-800">
+                                Pending (Revoked)
+                              </span>
+                            ) : (
+                              <span className="inline-flex rounded-full bg-[#F5F4EE] px-2.5 py-0.5 font-medium capitalize text-[#172E23]">
+                                {m.approvalStatus}
+                              </span>
+                            )}
                             <span
                               className={`inline-flex rounded-full px-2.5 py-0.5 font-medium capitalize ${
                                 m.orientationStatus === "attended"
@@ -1482,12 +1495,7 @@ export function AdminPortalClient({
                             >
                               Directory: {isPublicOn ? "ON" : "OFF"}
                             </span>
-                            {m.isRevoked && (
-                              <span className="inline-flex rounded-full bg-red-100 px-2.5 py-0.5 font-medium text-red-800">
-                                Revoked
-                              </span>
-                            )}
-                            {m.isArchived && (
+                            {m.isArchived && !m.isRevoked && (
                               <span className="inline-flex rounded-full bg-[#202520]/10 px-2.5 py-0.5 font-medium text-[#202520]">
                                 Archived
                               </span>
@@ -1621,7 +1629,8 @@ export function AdminPortalClient({
                                 </button>
                               </>
                             )}
-                            {m.isArchived && (
+                            {(m.isArchived || m.isRevoked) &&
+                              (!m.isRevoked || admin?.role === "super_admin") && (
                               <button
                                 type="button"
                                 onClick={async () => {
@@ -1635,10 +1644,14 @@ export function AdminPortalClient({
                                   });
                                   const d = await res.json();
                                   if (!res.ok) {
-                                    setStatusMsg(d.error || "Unable to restore record.");
+                                    const msg = d.error || "Unable to restore record.";
+                                    setStatusMsg(msg);
+                                    toast.error(msg);
                                     return;
                                   }
-                                  setStatusMsg(`Restored ${m.fullName}.`);
+                                  const msg = `Restored ${m.fullName} to Pending review.`;
+                                  setStatusMsg(msg);
+                                  toast.success(msg);
                                   loadTabData();
                                 }}
                                 className="rounded-full border border-[#172E23]/25 bg-white px-3.5 py-1.5 text-xs font-medium text-[#172E23] hover:bg-[#F5F4EE]"

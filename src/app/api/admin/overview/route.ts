@@ -43,6 +43,7 @@ export async function GET() {
         .where(
           and(
             eq(schema.members.approvalStatus, "pending"),
+            eq(schema.members.isRevoked, false),
             eq(schema.members.isArchived, false)
           )
         ),
@@ -62,6 +63,7 @@ export async function GET() {
         .where(
           and(
             eq(schema.members.approvalStatus, "declined"),
+            eq(schema.members.isRevoked, false),
             eq(schema.members.isArchived, false)
           )
         ),
@@ -83,6 +85,7 @@ export async function GET() {
         .where(
           and(
             eq(schema.members.verificationStatus, "unverified"),
+            eq(schema.members.isRevoked, false),
             eq(schema.members.isArchived, false)
           )
         ),
@@ -117,7 +120,12 @@ export async function GET() {
           createdAt: schema.members.createdAt,
         })
         .from(schema.members)
-        .where(eq(schema.members.isArchived, false))
+        .where(
+          and(
+            eq(schema.members.isRevoked, false),
+            eq(schema.members.isArchived, false)
+          )
+        )
         .orderBy(desc(schema.members.createdAt))
         .limit(25),
       db

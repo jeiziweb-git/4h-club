@@ -42,7 +42,11 @@ import {
   type IdCardMemberData,
   type IdTemplateRecord,
 } from "@/lib/id-template";
-import { canDeleteMembers, canDownloadPrintableIds } from "@/lib/roles";
+import {
+  canApproveMembers,
+  canDeleteMembers,
+  canDownloadPrintableIds,
+} from "@/lib/roles";
 import { formatConsentSourceLabel } from "@/lib/membership-consent";
 import { getPublicDirectoryEligibilityStatus } from "@/lib/public-directory-eligibility";
 import { INTEREST_AREAS, SEX_ASSIGNED_AT_BIRTH_OPTIONS } from "@/lib/validation";
@@ -208,12 +212,17 @@ export function MemberProfileClient({
   adminRole?: string;
 }) {
   const canEditDetails = adminRole === "super_admin" || adminRole === "admin";
+  const canApprove = canApproveMembers(adminRole ?? "");
   const isSuperAdmin = adminRole === "super_admin";
   const canDeleteMember = canDeleteMembers(adminRole ?? "");
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [retryEmailBusy, setRetryEmailBusy] = useState(false);
+  const [statusActionBusy, setStatusActionBusy] = useState(false);
+  const [revokeModalOpen, setRevokeModalOpen] = useState(false);
+  const [revokeReason, setRevokeReason] = useState("");
+  const [revokeError, setRevokeError] = useState("");
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -676,7 +685,7 @@ export function MemberProfileClient({
                         }`}
                       >
                         {m.isRevoked
-                          ? "Revoked"
+                          ? "Pending (Revoked)"
                           : m.isArchived
                             ? "Archived"
                             : m.approvalStatus}
@@ -728,10 +737,107 @@ export function MemberProfileClient({
                         <span>Digital ID</span>
                       </button>
                     )}
-                  {(m.chapter || canEditDetails || canDeleteMember) && (
+                  {(m.chapter ||
+                    canEditDetails ||
+                    canApprove ||
+                    canDeleteMember) && (
                     <MobileRowActionMenu
                       recordTitle={m.fullName}
                       items={[
+                        ...(!m.isRevoked &&
+                        !m.isArchived &&
+                        m.approvalStatus !== "approved" &&
+                        canApprove
+                          ? [
+                              {
+                                label: "Approve Application",
+                                tone: "primary" as const,
+                                onClick: async () => {
+                                  setStatusActionBusy(true);
+                                  try {
+                                    const res = await fetch("/api/admin/members", {
+                                      method: "PATCH",
+                                      headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({
+                                        id: m.id,
+                                        approvalStatus: "approved",
+                                      }),
+                                    });
+                                    const d = (await res.json()) as {
+                                      error?: string;
+                                      item?: { membershipNumber?: string };
+                                      emailNotification?: { status?: string };
+                                    };
+                                    if (!res.ok) {
+                                      toast.error(d.error || "Unable to approve member.");
+                                      return;
+                                    }
+                                    const msg =
+                                      d.emailNotification?.status === "sent"
+                                        ? "Member approved. Notification email submitted."
+                                        : d.emailNotification?.status === "failed"
+                                          ? "Member approved, but notification email could not be sent."
+                                          : `Member approved (${d.item?.membershipNumber ?? ""}).`;
+                                    toast.success(msg);
+                                    await loadProfile();
+                                  } finally {
+                                    setStatusActionBusy(false);
+                                  }
+                                },
+                              },
+                            ]
+                          : []),
+                        ...((m.isRevoked || m.isArchived) &&
+                        (!m.isRevoked || isSuperAdmin)
+                          ? [
+                              {
+                                label: m.isRevoked
+                                  ? "Restore to Pending"
+                                  : "Restore Record",
+                                tone: "primary" as const,
+                                onClick: async () => {
+                                  setStatusActionBusy(true);
+                                  try {
+                                    const res = await fetch("/api/admin/members", {
+                                      method: "PATCH",
+                                      headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({
+                                        id: m.id,
+                                        action: "restore",
+                                      }),
+                                    });
+                                    const d = await res.json();
+                                    if (!res.ok) {
+                                      toast.error(d.error || "Unable to restore member.");
+                                      return;
+                                    }
+                                    toast.success(
+                                      `Restored ${m.fullName} to Pending review.`
+                                    );
+                                    await loadProfile();
+                                  } finally {
+                                    setStatusActionBusy(false);
+                                  }
+                                },
+                              },
+                            ]
+                          : []),
+                        ...(!m.isRevoked &&
+                        !m.isArchived &&
+                        m.approvalStatus === "approved" &&
+                        canApprove
+                          ? [
+                              {
+                                label: "Revoke Membership",
+                                tone: "danger" as const,
+                                onClick: () => {
+                                  setRevokeError("");
+                                  setRevokeReason("");
+                                  setRevokeModalOpen(true);
+                                },
+                              },
+                            ]
+                          : []),
                         ...(m.chapter
                           ? [
                               {
@@ -831,6 +937,101 @@ export function MemberProfileClient({
                       Chapter Workspace
                     </Link>
                   )}
+                  {!m.isRevoked &&
+                    !m.isArchived &&
+                    m.approvalStatus !== "approved" &&
+                    canApprove && (
+                      <button
+                        type="button"
+                        disabled={statusActionBusy}
+                        onClick={async () => {
+                          setStatusActionBusy(true);
+                          try {
+                            const res = await fetch("/api/admin/members", {
+                              method: "PATCH",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({
+                                id: m.id,
+                                approvalStatus: "approved",
+                              }),
+                            });
+                            const d = (await res.json()) as {
+                              error?: string;
+                              item?: { membershipNumber?: string };
+                              emailNotification?: { status?: string };
+                            };
+                            if (!res.ok) {
+                              toast.error(d.error || "Unable to approve member.");
+                              return;
+                            }
+                            const msg =
+                              d.emailNotification?.status === "sent"
+                                ? "Member approved. Notification email submitted."
+                                : d.emailNotification?.status === "failed"
+                                  ? "Member approved, but notification email could not be sent."
+                                  : `Member approved (${d.item?.membershipNumber ?? ""}).`;
+                            toast.success(msg);
+                            await loadProfile();
+                          } finally {
+                            setStatusActionBusy(false);
+                          }
+                        }}
+                        className={UI.btnPrimary}
+                      >
+                        <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                        {statusActionBusy ? "Approving..." : "Approve"}
+                      </button>
+                    )}
+                  {(m.isRevoked || m.isArchived) &&
+                    (!m.isRevoked || isSuperAdmin) && (
+                      <button
+                        type="button"
+                        disabled={statusActionBusy}
+                        onClick={async () => {
+                          setStatusActionBusy(true);
+                          try {
+                            const res = await fetch("/api/admin/members", {
+                              method: "PATCH",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({
+                                id: m.id,
+                                action: "restore",
+                              }),
+                            });
+                            const d = await res.json();
+                            if (!res.ok) {
+                              toast.error(d.error || "Unable to restore member.");
+                              return;
+                            }
+                            toast.success(`Restored ${m.fullName} to Pending review.`);
+                            await loadProfile();
+                          } finally {
+                            setStatusActionBusy(false);
+                          }
+                        }}
+                        className={UI.btnSecondary}
+                      >
+                        {statusActionBusy ? "Restoring..." : "Restore"}
+                      </button>
+                    )}
+                  {!m.isRevoked &&
+                    !m.isArchived &&
+                    m.approvalStatus === "approved" &&
+                    canApprove && (
+                      <button
+                        type="button"
+                        disabled={statusActionBusy}
+                        onClick={() => {
+                          setRevokeError("");
+                          setRevokeReason("");
+                          setRevokeModalOpen(true);
+                        }}
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-red-700/35 bg-white px-4 text-xs font-semibold text-red-700 transition-colors hover:bg-red-50"
+                      >
+                        <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+                        Revoke
+                      </button>
+                    )}
                   {canDeleteMember && (
                     <button
                       type="button"
@@ -2669,6 +2870,86 @@ export function MemberProfileClient({
           </div>
         </form>
       </AdminModal>
+
+      {m && (
+        <AdminModal
+          open={revokeModalOpen}
+          onClose={() => {
+            if (!statusActionBusy) setRevokeModalOpen(false);
+          }}
+          title="Revoke Membership"
+          subtitle={`Revoking ${m.fullName} resets approval status to Pending (Revoked), disables Digital ID retrieval, and removes public directory visibility while preserving the issued ID number and history.`}
+          maxWidthClassName="max-w-md"
+          footer={
+            <>
+              <button
+                type="button"
+                disabled={statusActionBusy}
+                onClick={() => setRevokeModalOpen(false)}
+                className={UI.btnSecondary}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={statusActionBusy}
+                onClick={async () => {
+                  if (revokeReason.trim().length < 3) {
+                    setRevokeError("Please provide a reason (at least 3 characters).");
+                    return;
+                  }
+                  setStatusActionBusy(true);
+                  setRevokeError("");
+                  try {
+                    const res = await fetch("/api/admin/members", {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        id: m.id,
+                        action: "revoke_and_archive",
+                        reason: revokeReason.trim(),
+                      }),
+                    });
+                    const d = await res.json();
+                    if (!res.ok) {
+                      setRevokeError(d.error || "Failed to revoke membership.");
+                      return;
+                    }
+                    toast.success(`Revoked ${m.fullName} (Pending (Revoked)).`);
+                    setRevokeModalOpen(false);
+                    await loadProfile();
+                  } finally {
+                    setStatusActionBusy(false);
+                  }
+                }}
+                className="inline-flex h-10 items-center justify-center rounded-full bg-red-700 px-5 text-sm font-semibold text-white transition-colors hover:bg-red-800 disabled:opacity-50"
+              >
+                {statusActionBusy ? "Revoking..." : "Confirm Revocation"}
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            <label
+              htmlFor="profile-revoke-reason"
+              className="block text-xs font-semibold text-[#172E23]"
+            >
+              Revocation Reason
+            </label>
+            <textarea
+              id="profile-revoke-reason"
+              rows={3}
+              value={revokeReason}
+              onChange={(e) => setRevokeReason(e.target.value)}
+              placeholder="Enter reason for revocation..."
+              className={UI.input}
+            />
+            {revokeError && (
+              <p className="text-xs font-medium text-red-700">{revokeError}</p>
+            )}
+          </div>
+        </AdminModal>
+      )}
 
       {m && (
         <DeleteMembersConfirmModal
