@@ -23,7 +23,7 @@ export function SiteFooter({
       {/* Subtle atmospheric photographic backdrop */}
       <div className="pointer-events-none absolute inset-0 opacity-15">
         <img
-          src={SITE_MEDIA.heroTerraces.src}
+          src={SITE_MEDIA.heroImage.src}
           alt=""
           aria-hidden="true"
           className="h-full w-full object-cover object-bottom"

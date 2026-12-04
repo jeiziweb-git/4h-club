@@ -129,8 +129,8 @@ export default async function HomePage() {
       <section className="hero-full-viewport relative -mt-[54px] flex items-end overflow-hidden bg-[#172E23] pt-[max(6.5rem,env(safe-area-inset-top))] pb-[env(safe-area-inset-bottom)] text-white">
         <div className="absolute inset-0">
           <img
-            src={SITE_MEDIA.heroTerraces.src}
-            alt={SITE_MEDIA.heroTerraces.alt}
+            src={SITE_MEDIA.heroImage.src}
+            alt={SITE_MEDIA.heroImage.alt}
             className="h-full w-full object-cover object-[center_40%] sm:object-center"
           />
           <div

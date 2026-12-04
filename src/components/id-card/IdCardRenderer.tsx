@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { User } from "lucide-react";
 import {
   ID_CARD_HEIGHT,
   ID_CARD_WIDTH,
@@ -242,9 +241,14 @@ export function IdCardPreview({
                       }`}
                     />
                   ) : (
-                    <div className="flex h-full w-full items-center justify-center text-[#828D6C]">
-                      <User className="h-1/2 w-1/2 opacity-60" aria-hidden="true" />
-                    </div>
+                    <img
+                      src="/images/profile-placeholder.jpg"
+                      alt={`${member.fullName} placeholder photo`}
+                      draggable={false}
+                      className={`h-full w-full ${
+                        el.photoFit === "contain" ? "object-contain" : "object-cover"
+                      }`}
+                    />
                   )}
                 </div>
               ) : el.type === "organization_logo" ? (

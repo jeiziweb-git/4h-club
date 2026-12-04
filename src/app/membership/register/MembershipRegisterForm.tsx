@@ -1172,6 +1172,7 @@ export function MembershipRegisterForm({
             <MemberIdPhotoUploader
               mode="deferred"
               photoAspectRatio={photoAspectRatio}
+              placeholderUrl="/images/profile-placeholder.jpg"
               onPhotoReady={setPhotoFile}
               label="ID Photo (Optional)"
               helperText="Optional. You may upload a clear portrait photo now (JPEG, PNG, or WebP, max 5 MB) or upload one later after approval through Digital Membership ID retrieval. Uploaded photos remain private and require admin review."

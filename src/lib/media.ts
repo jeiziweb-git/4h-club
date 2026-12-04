@@ -1,4 +1,9 @@
 export const SITE_MEDIA = {
+  heroImage: {
+    src: "/images/hero-image.jpeg",
+    alt: "4-H Club Calapan City youth members and agricultural community",
+    caption: "4-H Club Calapan City Federation",
+  },
   heroTerraces: {
     src: "/images/hero-terraces.jpg",
     alt: "Lush green agricultural terraces and farmland in warm golden morning light",

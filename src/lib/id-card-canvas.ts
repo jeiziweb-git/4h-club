@@ -248,16 +248,15 @@ export async function renderIdCardSideToCanvas(
 
   // Preload images needed for visible elements
   const needsLogo = side.elements.some((e) => e.visible && e.type === "organization_logo");
-  const needsPhoto = side.elements.some(
-    (e) => e.visible && e.type === "member_photo" && Boolean(member.profilePhotoUrl)
-  );
+  const needsPhoto = side.elements.some((e) => e.visible && e.type === "member_photo");
   const needsQr = side.elements.some(
     (e) => e.visible && e.type === "qr_code" && Boolean(member.qrDataUrl)
   );
+  const photoSrc = member.profilePhotoUrl || "/images/profile-placeholder.jpg";
 
   const [logoImg, photoImg, qrImg] = await Promise.all([
     needsLogo ? loadImage("/images/4h-calapan-logo.png") : Promise.resolve(null),
-    needsPhoto && member.profilePhotoUrl ? loadImage(member.profilePhotoUrl) : Promise.resolve(null),
+    needsPhoto ? loadImage(photoSrc) : Promise.resolve(null),
     needsQr && member.qrDataUrl ? loadImage(member.qrDataUrl) : Promise.resolve(null),
   ]);
 
