@@ -8,14 +8,17 @@ import {
   Sprout,
 } from "lucide-react";
 import { getPublicMemberProfileBySlug } from "@/lib/public-member-directory";
+import { buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "Public Member Profile",
   description:
     "Limited public organizational profile for a consenting adult 4-H Club Calapan City Federation member.",
-};
+  path: "/members",
+  noIndex: true,
+});
 
 export default async function PublicMemberProfilePage({
   params,

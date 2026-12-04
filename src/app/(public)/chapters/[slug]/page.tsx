@@ -1,10 +1,48 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { ArrowLeft, Mail, MapPin, Phone, User } from "lucide-react";
 import { getDb, schema } from "@/db";
+import { buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  try {
+    const db = await getDb();
+    const chapter = await db.query.chapters.findFirst({
+      where: (c) => and(eq(c.slug, slug), eq(c.status, "active")),
+    });
+    if (!chapter) {
+      return buildPageMetadata({
+        title: "Chapter Not Found",
+        description: "The requested 4-H chapter could not be found.",
+        path: `/chapters/${slug}`,
+        noIndex: true,
+      });
+    }
+    const summary = chapter.description.trim().slice(0, 155);
+    return buildPageMetadata({
+      title: `${chapter.name} Chapter`,
+      description:
+        summary ||
+        `Official 4-H Club Calapan City Federation chapter in ${chapter.municipality}.`,
+      path: `/chapters/${chapter.slug}`,
+    });
+  } catch {
+    return buildPageMetadata({
+      title: "Chapter Directory",
+      description: "4-H Club Calapan City Federation barangay chapter.",
+      path: `/chapters/${slug}`,
+    });
+  }
+}
 
 export default async function ChapterDetailPage({
   params,

@@ -1,10 +1,52 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { ArrowLeft } from "lucide-react";
 import { getDb } from "@/db";
+import { buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  try {
+    const db = await getDb();
+    const article = await db.query.articles.findFirst({
+      where: (a) => and(eq(a.slug, slug), eq(a.isPublished, true)),
+    });
+    if (!article) {
+      return buildPageMetadata({
+        title: "Article Not Found",
+        description: "The requested 4-H news article could not be found.",
+        path: `/news/${slug}`,
+        noIndex: true,
+      });
+    }
+    const summary = article.excerpt.trim().slice(0, 155);
+    return buildPageMetadata({
+      title: article.title,
+      description:
+        summary || "News and activities from 4-H Club Calapan City Federation.",
+      path: `/news/${article.slug}`,
+      type: "article",
+      image: article.imageUrl
+        ? { url: article.imageUrl, alt: article.title }
+        : undefined,
+    });
+  } catch {
+    return buildPageMetadata({
+      title: "News and Activities",
+      description: "4-H Club Calapan City Federation news article.",
+      path: `/news/${slug}`,
+      type: "article",
+    });
+  }
+}
 
 export default async function ArticleDetailPage({
   params,

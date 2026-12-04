@@ -7,14 +7,17 @@ import { resolvePhotoSlotAspectRatio } from "@/lib/id-template";
 import { getActiveIdTemplate } from "@/lib/id-template-server";
 import { getSiteSettings } from "@/lib/settings";
 import { MembershipRegisterForm } from "./MembershipRegisterForm";
+import { buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "Membership Registration",
   description:
     "Apply for membership in the 4-H Club Calapan City Federation without creating an account.",
-};
+  path: "/membership/register",
+  noIndex: true,
+});
 
 export default async function MembershipRegisterPage() {
   const [db, settings, activeTemplate] = await Promise.all([

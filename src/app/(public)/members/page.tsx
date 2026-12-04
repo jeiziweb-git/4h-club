@@ -1,10 +1,12 @@
 import { MemberDirectoryClient } from "./MemberDirectoryClient";
+import { buildPageMetadata } from "@/lib/seo";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "Member Directory",
   description:
     "Search for publicly listed, verified adult 4-H Club Calapan City Federation members and their approved organizational affiliations.",
-};
+  path: "/members",
+});
 
 export default function PublicMemberDirectoryPage() {
   return (

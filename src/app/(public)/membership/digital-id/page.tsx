@@ -1,11 +1,14 @@
 import { Suspense } from "react";
 import { DigitalIdClient } from "./DigitalIdClient";
+import { buildPageMetadata } from "@/lib/seo";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "Digital Membership ID",
   description:
     "Verify your membership number via email OTP to view, print, or download your 4-H Digital Membership ID.",
-};
+  path: "/membership/digital-id",
+  noIndex: true,
+});
 
 export default function DigitalIdPage() {
   return (

@@ -1,11 +1,22 @@
+import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { requireAdminSession } from "@/lib/auth";
 import { AdminShell } from "@/components/admin/AdminShell";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = {
+export const viewport: Viewport = {
+  themeColor: "#173B2A",
+};
+
+export const metadata: Metadata = {
   title: "Admin Portal | 4-H Club Calapan City Federation",
+  manifest: "/admin-manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    title: "4-H Admin",
+    statusBarStyle: "default",
+  },
   robots: { index: false, follow: false },
 };
 

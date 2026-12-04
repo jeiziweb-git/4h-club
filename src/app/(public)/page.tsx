@@ -6,8 +6,22 @@ import { getSiteSettings } from "@/lib/settings";
 import { SITE_MEDIA } from "@/lib/media";
 import { Reveal } from "@/components/Reveal";
 import { InteractiveFourHs } from "./InteractiveFourHs";
+import {
+  buildPageMetadata,
+  DEFAULT_DESCRIPTION,
+  HOME_TITLE,
+  SITE_NAME,
+  SITE_URL,
+} from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
+
+export const metadata = buildPageMetadata({
+  title: HOME_TITLE,
+  description: DEFAULT_DESCRIPTION,
+  path: "/",
+  absoluteTitle: true,
+});
 
 const COMMUNITY_TILES = [
   {
@@ -123,8 +137,32 @@ export default async function HomePage() {
   const featuredEvent = upcomingEvents[0];
   const moreEvents = upcomingEvents.slice(1);
 
+  const organizationJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    name: settings.org_name || SITE_NAME,
+    url: SITE_URL,
+    logo: `${SITE_URL}/images/4h-calapan-logo.png`,
+    image: `${SITE_URL}/images/og-4hweb.png`,
+    description: DEFAULT_DESCRIPTION,
+    slogan: "ANGAT KABATAAN, SAKALAPAN!",
+    email: settings.contact_email,
+    telephone: settings.contact_phone,
+    address: {
+      "@type": "PostalAddress",
+      streetAddress: settings.office_address,
+      addressLocality: "Calapan City",
+      addressRegion: "Oriental Mindoro",
+      addressCountry: "PH",
+    },
+  };
+
   return (
     <div className="bg-[#F5F4EE] text-[#202520]">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationJsonLd) }}
+      />
       {/* SECTION 1 — IMMERSIVE HERO (Flows behind floating pill header) */}
       <section className="hero-full-viewport relative -mt-[54px] flex items-end overflow-hidden bg-[#172E23] pt-[max(6.5rem,env(safe-area-inset-top))] pb-[env(safe-area-inset-bottom)] text-white">
         <div className="absolute inset-0">

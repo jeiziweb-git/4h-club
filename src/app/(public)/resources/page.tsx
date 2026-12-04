@@ -1,14 +1,16 @@
 import { asc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { ResourcesExplorer } from "./ResourcesExplorer";
+import { buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "Agricultural Resources & Useful Links",
   description:
-    "Explore helpful websites, agricultural information, training opportunities, and educational resources from external organizations.",
-};
+    "Explore helpful websites, agricultural information, training opportunities, and educational resources from partner organizations.",
+  path: "/resources",
+});
 
 export default async function ResourcesPage() {
   const db = await getDb();

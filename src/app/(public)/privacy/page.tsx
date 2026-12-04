@@ -1,14 +1,15 @@
-import type { Metadata } from "next";
 import { PolicyPageLayout } from "@/components/PolicyPageLayout";
 import { CURRENT_TERMS_VERSION, POLICY_EFFECTIVE_DATE } from "@/lib/membership-consent";
 import { getPrivacySections } from "@/lib/policy-content";
 import { getSiteSettings } from "@/lib/settings";
+import { buildPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "Privacy Policy | 4-H Club Calapan City Federation",
+export const metadata = buildPageMetadata({
+  title: "Privacy Policy",
   description:
     "Privacy Policy explaining how the 4-H Club Calapan City Federation collects, processes, protects, and manages personal information.",
-};
+  path: "/privacy",
+});
 
 export default async function PrivacyPolicyPage() {
   const settings = await getSiteSettings();

@@ -1,14 +1,15 @@
-import type { Metadata } from "next";
 import { PolicyPageLayout } from "@/components/PolicyPageLayout";
 import { CURRENT_TERMS_VERSION, POLICY_EFFECTIVE_DATE } from "@/lib/membership-consent";
 import { getTermsSections } from "@/lib/policy-content";
 import { getSiteSettings } from "@/lib/settings";
+import { buildPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "Terms of Use | 4-H Club Calapan City Federation",
+export const metadata = buildPageMetadata({
+  title: "Terms of Use",
   description:
     "Terms of Use governing website access, membership applications, Digital Membership IDs, and Public Member Directory usage.",
-};
+  path: "/terms",
+});
 
 export default async function TermsOfUsePage() {
   const settings = await getSiteSettings();

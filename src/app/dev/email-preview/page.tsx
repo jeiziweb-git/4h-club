@@ -1,7 +1,13 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { buildDigitalIdOtpEmail, OTP_EXPIRATION_MINUTES } from "@/lib/email";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Email Preview",
+  robots: { index: false, follow: false },
+};
 
 export default function DevEmailPreviewPage() {
   if (process.env.NODE_ENV === "production") {

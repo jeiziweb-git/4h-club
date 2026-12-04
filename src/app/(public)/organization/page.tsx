@@ -4,14 +4,16 @@ import { getDb, schema } from "@/db";
 import { mediaUrlForKey } from "@/lib/media-storage";
 import { calculateAgeFromBirthDate } from "@/lib/validation";
 import { PublicOrgChartClient } from "./PublicOrgChartClient";
+import { buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "Organizational Chart",
   description:
     "View published organizational charts for the 4-H Club Calapan City Federation and its barangay chapters.",
-};
+  path: "/organization",
+});
 
 export default async function OrganizationPage() {
   const db = await getDb();

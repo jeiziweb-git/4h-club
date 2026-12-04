@@ -6,14 +6,16 @@ import { getSiteSettings } from "@/lib/settings";
 import { SITE_MEDIA } from "@/lib/media";
 import { Reveal } from "@/components/Reveal";
 import { FourFoldIndex } from "./FourFoldIndex";
+import { buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "About 4-H Calapan",
   description:
     "Learn about the 4-H Club Calapan City Federation, its motto, slogan, four core programs, membership requirements, and Calapan City chapters.",
-};
+  path: "/about",
+});
 
 const EXPLORE_INDEX = [
   {

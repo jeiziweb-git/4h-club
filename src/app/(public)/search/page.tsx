@@ -1,13 +1,16 @@
 import { runGlobalSearch, type SearchResultType } from "@/lib/global-search";
 import { SearchResultsClient } from "./SearchResultsClient";
+import { buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "Search",
   description:
     "Search across 4-H Club Calapan City Federation chapters, programs, events, news, farms, organizational charts, and resources.",
-};
+  path: "/search",
+  noIndex: true,
+});
 
 const VALID_TYPES = new Set<string>([
   "all",

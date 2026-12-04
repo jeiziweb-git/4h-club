@@ -19,6 +19,7 @@ import {
   Users,
 } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
+import { AdminInstallPrompt } from "@/components/admin/AdminInstallPrompt";
 import { MobileAdminHeader } from "@/components/admin/MobileAdminHeader";
 import { MobileAdminMenu } from "@/components/admin/MobileAdminMenu";
 import {
@@ -346,7 +347,12 @@ export function AdminShell({
         </div>
       </aside>
 
-      <main className="min-w-0 flex-1 px-4 pt-2 pb-10 sm:px-6 lg:p-8">{children}</main>
+      <main className="min-w-0 flex-1 px-4 pt-2 pb-[max(2.5rem,env(safe-area-inset-bottom))] sm:px-6 lg:p-8">
+        {(pathname === "/admin" || pathname === "/admin/profile") && (
+          <AdminInstallPrompt />
+        )}
+        {children}
+      </main>
 
       <MobileAdminMenu
         open={mobileMenuOpen}

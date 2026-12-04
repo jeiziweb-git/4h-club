@@ -1,14 +1,16 @@
 import { asc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { EventsExplorer } from "./EventsExplorer";
+import { buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "Events Calendar",
   description:
-    "Explore upcoming and past 4-H trainings, provincial assemblies, and agricultural field days.",
-};
+    "Explore upcoming and past 4-H trainings, provincial assemblies, and agricultural field days in Calapan City.",
+  path: "/events",
+});
 
 export default async function EventsPage() {
   const db = await getDb();

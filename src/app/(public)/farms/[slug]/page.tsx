@@ -1,11 +1,52 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { ArrowLeft, Building2, MapPin, Phone, User } from "lucide-react";
 import { getDb, schema } from "@/db";
 import { mediaUrlForKey } from "@/lib/media-storage";
+import { buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  try {
+    const db = await getDb();
+    const farm = await db.query.farms.findFirst({
+      where: (f) => and(eq(f.slug, slug), eq(f.isPublished, true)),
+    });
+    if (!farm) {
+      return buildPageMetadata({
+        title: "Farm Not Found",
+        description: "The requested 4-H affiliated farm could not be found.",
+        path: `/farms/${slug}`,
+        noIndex: true,
+      });
+    }
+    const summary = farm.description.trim().slice(0, 155);
+    return buildPageMetadata({
+      title: farm.name,
+      description:
+        summary ||
+        `4-H Club Calapan City Federation affiliated farm in ${farm.municipality}.`,
+      path: `/farms/${farm.slug}`,
+      image: farm.imageUrl
+        ? { url: farm.imageUrl, alt: farm.name }
+        : undefined,
+    });
+  } catch {
+    return buildPageMetadata({
+      title: "Farm Directory",
+      description: "4-H Club Calapan City Federation affiliated farm.",
+      path: `/farms/${slug}`,
+    });
+  }
+}
 
 export default async function FarmDetailPage({
   params,

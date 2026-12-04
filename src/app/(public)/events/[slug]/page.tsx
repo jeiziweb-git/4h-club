@@ -1,10 +1,50 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { ArrowLeft, Calendar, MapPin } from "lucide-react";
 import { getDb } from "@/db";
+import { buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  try {
+    const db = await getDb();
+    const event = await db.query.events.findFirst({
+      where: (e) => and(eq(e.slug, slug), eq(e.isPublished, true)),
+    });
+    if (!event) {
+      return buildPageMetadata({
+        title: "Event Not Found",
+        description: "The requested 4-H event could not be found.",
+        path: `/events/${slug}`,
+        noIndex: true,
+      });
+    }
+    const summary = event.description.trim().slice(0, 155);
+    return buildPageMetadata({
+      title: event.title,
+      description:
+        summary || "Official event of the 4-H Club Calapan City Federation.",
+      path: `/events/${event.slug}`,
+      image: event.imageUrl
+        ? { url: event.imageUrl, alt: event.title }
+        : undefined,
+    });
+  } catch {
+    return buildPageMetadata({
+      title: "Events Calendar",
+      description: "4-H Club Calapan City Federation event.",
+      path: `/events/${slug}`,
+    });
+  }
+}
 
 export default async function EventDetailPage({
   params,

@@ -1,14 +1,16 @@
 import { and, asc, eq, notLike } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { FarmsExplorer } from "./FarmsExplorer";
+import { buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "Farm Directory & Map",
   description:
     "Explore 4-H Club Calapan City Federation affiliated farms, agricultural products, and services on our interactive directory and map.",
-};
+  path: "/farms",
+});
 
 export default async function FarmsPage() {
   const db = await getDb();

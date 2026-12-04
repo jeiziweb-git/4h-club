@@ -1,14 +1,16 @@
 import { desc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { NewsExplorer } from "./NewsExplorer";
+import { buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "News and Activities",
   description:
-    "Stories, announcements, and field dispatches from 4-H youth agricultural chapters.",
-};
+    "Stories, announcements, and field dispatches from 4-H Club Calapan City Federation youth agricultural chapters.",
+  path: "/news",
+});
 
 export default async function NewsPage() {
   const db = await getDb();

@@ -1,14 +1,16 @@
 import { and, asc, eq, notLike } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { ChaptersExplorer } from "./ChaptersExplorer";
+import { buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "Chapter Directory",
   description:
     "Explore the active barangay chapters of the 4-H Club Calapan City Federation in Calapan City, Oriental Mindoro.",
-};
+  path: "/chapters",
+});
 
 export default async function ChaptersPage() {
   const db = await getDb();
