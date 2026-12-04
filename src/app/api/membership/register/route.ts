@@ -67,13 +67,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: addressCheck.error }, { status: 400 });
     }
 
-    if (!photoFile) {
-      return NextResponse.json(
-        { error: "A valid ID photo is required to submit your membership application." },
-        { status: 400 }
-      );
-    }
-
     if (photoFile) {
       try {
         const uploaded = await uploadMemberProfilePhoto(photoFile);
@@ -120,6 +113,9 @@ export async function POST(request: Request) {
       birthDate: parsed.data.birthDate,
       sexAssignedAtBirth: parsed.data.sexAssignedAtBirth ?? null,
       interestArea: parsed.data.interestArea,
+      programsReceived: parsed.data.programsReceived,
+      rsbsaRegistered: parsed.data.rsbsaRegistered,
+      ncfrsRegistered: parsed.data.ncfrsRegistered,
       eligibilityConfirmed: parsed.data.eligibilityConfirmed,
       guardianName: parsed.data.guardianName ?? null,
       guardianContact: parsed.data.guardianContact ?? null,

@@ -23,8 +23,8 @@ const PILLARS = [
     subtitle: "Heart",
     description:
       "One of the four core programs of the 4-H Club Calapan City Federation, aligned with the Heart pillar for community care and youth participation.",
-    image: SITE_MEDIA.aboutStewardship.src,
-    alt: SITE_MEDIA.aboutStewardship.alt,
+    image: SITE_MEDIA.communityHarvest.src,
+    alt: SITE_MEDIA.communityHarvest.alt,
   },
   {
     id: "hands",
@@ -33,8 +33,8 @@ const PILLARS = [
     subtitle: "Hands",
     description:
       "One of the four core programs of the 4-H Club Calapan City Federation, aligned with the Hands pillar and Learning by Doing in community-based projects.",
-    image: SITE_MEDIA.communityHarvest.src,
-    alt: SITE_MEDIA.communityHarvest.alt,
+    image: SITE_MEDIA.saplingPlanting.src,
+    alt: SITE_MEDIA.saplingPlanting.alt,
   },
   {
     id: "health",
@@ -43,8 +43,8 @@ const PILLARS = [
     subtitle: "Health",
     description:
       "One of the four core programs of the 4-H Club Calapan City Federation, aligned with the Health pillar for holistic youth and community well-being.",
-    image: SITE_MEDIA.heroTerraces.src,
-    alt: SITE_MEDIA.heroTerraces.alt,
+    image: SITE_MEDIA.drrmCamp.src,
+    alt: SITE_MEDIA.drrmCamp.alt,
   },
 ];
 

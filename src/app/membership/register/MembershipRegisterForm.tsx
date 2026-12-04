@@ -10,7 +10,9 @@ import {
   ClipboardList,
   CreditCard,
   Pencil,
+  Plus,
   ShieldCheck,
+  X,
 } from "lucide-react";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { MemberIdPhotoUploader } from "@/components/ui/MemberIdPhotoUploader";
@@ -31,6 +33,9 @@ import { UI } from "@/lib/ui";
 import {
   calculateAgeFromBirthDate,
   INTEREST_AREAS,
+  MAX_PROGRAM_ENTRIES,
+  MAX_PROGRAM_ENTRY_LENGTH,
+  normalizeProgramsReceived,
   SEX_ASSIGNED_AT_BIRTH_OPTIONS,
 } from "@/lib/validation";
 
@@ -136,6 +141,9 @@ export function MembershipRegisterForm({
     birthDate: "",
     sexAssignedAtBirth: "",
     interestArea: INTEREST_AREAS[0] as string,
+    programsReceived: [""],
+    rsbsaRegistered: null,
+    ncfrsRegistered: null,
     emergencyContactName: "",
     emergencyContactNumber: "",
     emergencyContactAddress: "",
@@ -252,6 +260,7 @@ export function MembershipRegisterForm({
     try {
       const payload = {
         ...form,
+        programsReceived: normalizeProgramsReceived(form.programsReceived),
         termsVersion: CURRENT_TERMS_VERSION,
         publicDirectoryConsent: isMinor ? false : form.publicDirectoryConsent,
         chapterId: form.chapterId ? Number(form.chapterId) : null,
@@ -895,6 +904,192 @@ export function MembershipRegisterForm({
               />
             </div>
           </div>
+
+          {/* 4-H / DA Programs or Benefits Received */}
+          <div className="rounded-2xl border border-[#172E23]/12 bg-[#F5F4EE]/55 p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[#18382B]">
+                4-H / DA Programs or Benefits Received
+              </h3>
+              <span className="text-[11px] font-medium text-[#738269]">Optional</span>
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-[#202520]/75">
+              List any programs, assistance, training, or benefits you have received from
+              4-H Club or the Department of Agriculture (DA). Leave blank if none.
+            </p>
+
+            <div className="mt-3 space-y-2.5">
+              {form.programsReceived.map((entry, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <input
+                    id={`program-entry-${idx}`}
+                    type="text"
+                    maxLength={MAX_PROGRAM_ENTRY_LENGTH}
+                    value={entry}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setForm((prev) => ({
+                        ...prev,
+                        programsReceived: prev.programsReceived.map((item, i) =>
+                          i === idx ? nextVal : item
+                        ),
+                      }));
+                    }}
+                    placeholder={`Program or benefit ${idx + 1} (e.g., Seed Distribution, Youth Agri Training)`}
+                    aria-label={`Program or benefit ${idx + 1}`}
+                    className={`min-w-0 flex-1 ${UI.input}`}
+                  />
+                  {(form.programsReceived.length > 1 || entry.trim().length > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForm((prev) => {
+                          if (prev.programsReceived.length <= 1) {
+                            return { ...prev, programsReceived: [""] };
+                          }
+                          return {
+                            ...prev,
+                            programsReceived: prev.programsReceived.filter(
+                              (_, i) => i !== idx
+                            ),
+                          };
+                        });
+                      }}
+                      aria-label={`Remove program ${idx + 1}`}
+                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#172E23]/15 bg-white text-[#738269] transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {form.programsReceived.length < MAX_PROGRAM_ENTRIES && (
+              <button
+                type="button"
+                onClick={() =>
+                  setForm((prev) => ({
+                    ...prev,
+                    programsReceived: [...prev.programsReceived, ""],
+                  }))
+                }
+                className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[#172E23]/20 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#172E23] transition-colors hover:bg-[#DCEB97]/40"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Add Another Program
+              </button>
+            )}
+          </div>
+
+          {/* Agricultural Registry Status */}
+          <div className="space-y-4 rounded-2xl border border-[#172E23]/12 bg-[#F5F4EE]/55 p-4 sm:p-5">
+            <div>
+              <h3 className="text-sm font-semibold text-[#18382B]">
+                Agricultural Registry Status
+              </h3>
+              <p className="mt-0.5 text-xs text-[#738269]">
+                Indicate your current registration status. No registry numbers or
+                documents are needed.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="rounded-xl border border-[#172E23]/12 bg-white p-3.5">
+                <p className="text-sm font-medium text-[#18382B]">
+                  1. RSBSA Registered? <span className="text-red-700">*</span>
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#738269]">
+                  Registry System for Basic Sectors in Agriculture
+                </p>
+                <div
+                  role="radiogroup"
+                  aria-label="RSBSA Registered"
+                  className="mt-2.5 grid grid-cols-2 gap-2"
+                >
+                  <button
+                    id="rsbsaRegistered-yes"
+                    type="button"
+                    role="radio"
+                    aria-checked={form.rsbsaRegistered === true}
+                    onClick={() =>
+                      setForm((prev) => ({ ...prev, rsbsaRegistered: true }))
+                    }
+                    className={`h-9 rounded-full border text-xs font-semibold transition-colors ${
+                      form.rsbsaRegistered === true
+                        ? "border-[#172E23] bg-[#172E23] text-[#DCEB97]"
+                        : "border-[#172E23]/20 bg-[#F5F4EE]/60 text-[#172E23] hover:bg-[#F5F4EE]"
+                    }`}
+                  >
+                    Yes
+                  </button>
+                  <button
+                    id="rsbsaRegistered-no"
+                    type="button"
+                    role="radio"
+                    aria-checked={form.rsbsaRegistered === false}
+                    onClick={() =>
+                      setForm((prev) => ({ ...prev, rsbsaRegistered: false }))
+                    }
+                    className={`h-9 rounded-full border text-xs font-semibold transition-colors ${
+                      form.rsbsaRegistered === false
+                        ? "border-[#172E23] bg-[#172E23] text-[#DCEB97]"
+                        : "border-[#172E23]/20 bg-[#F5F4EE]/60 text-[#172E23] hover:bg-[#F5F4EE]"
+                    }`}
+                  >
+                    No
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#172E23]/12 bg-white p-3.5">
+                <p className="text-sm font-medium text-[#18382B]">
+                  2. NCFRS Registered? <span className="text-red-700">*</span>
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#738269]">
+                  National Coconut Farmers Registry System
+                </p>
+                <div
+                  role="radiogroup"
+                  aria-label="NCFRS Registered"
+                  className="mt-2.5 grid grid-cols-2 gap-2"
+                >
+                  <button
+                    id="ncfrsRegistered-yes"
+                    type="button"
+                    role="radio"
+                    aria-checked={form.ncfrsRegistered === true}
+                    onClick={() =>
+                      setForm((prev) => ({ ...prev, ncfrsRegistered: true }))
+                    }
+                    className={`h-9 rounded-full border text-xs font-semibold transition-colors ${
+                      form.ncfrsRegistered === true
+                        ? "border-[#172E23] bg-[#172E23] text-[#DCEB97]"
+                        : "border-[#172E23]/20 bg-[#F5F4EE]/60 text-[#172E23] hover:bg-[#F5F4EE]"
+                    }`}
+                  >
+                    Yes
+                  </button>
+                  <button
+                    id="ncfrsRegistered-no"
+                    type="button"
+                    role="radio"
+                    aria-checked={form.ncfrsRegistered === false}
+                    onClick={() =>
+                      setForm((prev) => ({ ...prev, ncfrsRegistered: false }))
+                    }
+                    className={`h-9 rounded-full border text-xs font-semibold transition-colors ${
+                      form.ncfrsRegistered === false
+                        ? "border-[#172E23] bg-[#172E23] text-[#DCEB97]"
+                        : "border-[#172E23]/20 bg-[#F5F4EE]/60 text-[#172E23] hover:bg-[#F5F4EE]"
+                    }`}
+                  >
+                    No
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* STEP 4: EMERGENCY CONTACT & ID PHOTO */}
@@ -972,14 +1167,14 @@ export function MembershipRegisterForm({
             className="border-t border-[#172E23]/10 pt-5 focus:outline-none"
           >
             <h3 className="mb-3 text-sm font-semibold text-[#18382B]">
-              ID Photo Upload <span className="text-red-700">*</span>
+              ID Photo (Optional)
             </h3>
             <MemberIdPhotoUploader
               mode="deferred"
               photoAspectRatio={photoAspectRatio}
               onPhotoReady={setPhotoFile}
-              label="ID Photo *"
-              helperText="Upload a clear portrait photo (JPEG, PNG, or WebP, max 5 MB). Crop and zoom before continuing. Photos remain private and require admin review."
+              label="ID Photo (Optional)"
+              helperText="Optional. You may upload a clear portrait photo now (JPEG, PNG, or WebP, max 5 MB) or upload one later after approval through Digital Membership ID retrieval. Uploaded photos remain private and require admin review."
             />
           </div>
         </div>
@@ -1104,6 +1299,44 @@ export function MembershipRegisterForm({
                   <dt className="text-xs text-[#738269]">Primary Interest Area</dt>
                   <dd className="font-medium text-[#172E23]">{form.interestArea}</dd>
                 </div>
+                <div className="sm:col-span-2">
+                  <dt className="text-xs text-[#738269]">
+                    Programs or Benefits Received
+                  </dt>
+                  <dd className="mt-0.5 font-medium text-[#172E23]">
+                    {normalizeProgramsReceived(form.programsReceived).length > 0 ? (
+                      <ul className="list-disc space-y-0.5 pl-4 text-xs sm:text-sm">
+                        {normalizeProgramsReceived(form.programsReceived).map(
+                          (prog, i) => (
+                            <li key={i}>{prog}</li>
+                          )
+                        )}
+                      </ul>
+                    ) : (
+                      <span className="text-[#738269]">None provided</span>
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-[#738269]">RSBSA Registration Status</dt>
+                  <dd className="font-medium text-[#172E23]">
+                    {form.rsbsaRegistered === true
+                      ? "Yes"
+                      : form.rsbsaRegistered === false
+                        ? "No"
+                        : "Not provided"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-[#738269]">NCFRS Registration Status</dt>
+                  <dd className="font-medium text-[#172E23]">
+                    {form.ncfrsRegistered === true
+                      ? "Yes"
+                      : form.ncfrsRegistered === false
+                        ? "No"
+                        : "Not provided"}
+                  </dd>
+                </div>
               </dl>
             </div>
 
@@ -1166,7 +1399,7 @@ export function MembershipRegisterForm({
                     </span>
                   </div>
                 ) : (
-                  <p className="mt-2.5 text-sm text-[#738269]">Not provided</p>
+                  <p className="mt-2.5 text-sm text-[#738269]">Not uploaded</p>
                 )}
               </div>
             </div>

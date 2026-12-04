@@ -73,6 +73,12 @@ export function GlobalSearchOverlay({
   const [error, setError] = useState("");
   const [activeIndex, setActiveIndex] = useState(-1);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [portalContainer, setPortalContainer] = useState<HTMLElement | null>(null);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Post-mount portal container initialization to prevent SSR hydration mismatch
+    setPortalContainer(document.body);
+  }, []);
 
   // Lock background scroll, restore recent searches, and manage focus while open
   useEffect(() => {
@@ -217,7 +223,7 @@ export function GlobalSearchOverlay({
     }
   }
 
-  if (!open || typeof document === "undefined") return null;
+  if (!open || !portalContainer) return null;
 
   return createPortal(
     <div
@@ -466,6 +472,6 @@ export function GlobalSearchOverlay({
         </div>
       </div>
     </div>,
-    document.body
+    portalContainer
   );
 }

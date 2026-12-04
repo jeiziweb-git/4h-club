@@ -3,8 +3,18 @@ import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { hashToken } from "@/lib/auth";
+import {
+  EmailDeliveryError,
+  isBrevoConfigured,
+  OTP_EXPIRATION_MINUTES,
+  OTP_RESEND_COOLDOWN_SECONDS,
+  sendDigitalIdOtpEmail,
+} from "@/lib/email";
 import { otpRequestSchema } from "@/lib/validation";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+
+const GENERIC_ACCEPTED_MESSAGE =
+  "If an active, approved membership matches those details, a 6-digit verification code has been submitted for delivery to your registered email address.";
 
 export async function POST(request: Request) {
   try {
@@ -26,6 +36,13 @@ export async function POST(request: Request) {
       );
     }
 
+    if (!isBrevoConfigured()) {
+      return NextResponse.json(
+        { error: "Verification email service is not configured." },
+        { status: 503 }
+      );
+    }
+
     const db = await getDb();
     const member = await db.query.members.findFirst({
       where: (m) =>
@@ -35,33 +52,37 @@ export async function POST(request: Request) {
         ),
     });
 
-    if (!member) {
-      return NextResponse.json(
-        { error: "No matching membership record was found for that number and email." },
-        { status: 404 }
-      );
+    // Do not reveal whether a membership number or email exists or its status
+    if (
+      !member ||
+      member.isRevoked ||
+      member.isArchived ||
+      member.approvalStatus !== "approved" ||
+      !member.membershipNumber
+    ) {
+      return NextResponse.json({
+        ok: true,
+        message: GENERIC_ACCEPTED_MESSAGE,
+      });
     }
 
-    if (member.isRevoked || member.isArchived) {
-      return NextResponse.json(
-        { error: "This membership credential is no longer active." },
-        { status: 403 }
-      );
-    }
-
-    if (member.approvalStatus !== "approved" || !member.membershipNumber) {
+    const cooldown = await checkRateLimit(
+      `otp_cooldown:${member.id}`,
+      1,
+      1000 * OTP_RESEND_COOLDOWN_SECONDS
+    );
+    if (!cooldown.allowed) {
       return NextResponse.json(
         {
-          error:
-            "Your membership application is not yet approved for a Digital Membership ID.",
+          error: `Please wait ${OTP_RESEND_COOLDOWN_SECONDS} seconds before requesting another verification code.`,
         },
-        { status: 403 }
+        { status: 429 }
       );
     }
 
     const otp = String(crypto.randomInt(100000, 999999));
     const otpHash = hashToken(otp);
-    const expiresAt = new Date(Date.now() + 1000 * 60 * 10); // 10 minutes
+    const expiresAt = new Date(Date.now() + 1000 * 60 * OTP_EXPIRATION_MINUTES);
 
     await db
       .update(schema.members)
@@ -72,26 +93,48 @@ export async function POST(request: Request) {
       })
       .where(eq(schema.members.id, member.id));
 
-    const smtpConfigured = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER);
+    const firstName =
+      member.firstName?.trim() ||
+      member.fullName.trim().split(/\s+/)[0] ||
+      "Member";
 
-    if (smtpConfigured) {
-      // Integration point for configured SMTP/email provider
-      console.info(
-        `[4-H OTP] Dispatched verification code for ${member.membershipNumber} to ${member.email}`
+    try {
+      await sendDigitalIdOtpEmail({
+        toEmail: member.email,
+        firstName,
+        recipientName: member.fullName,
+        membershipNumber: member.membershipNumber,
+        otp,
+        expiresInMinutes: OTP_EXPIRATION_MINUTES,
+      });
+    } catch (emailErr) {
+      await db
+        .update(schema.members)
+        .set({
+          otpCodeHash: null,
+          otpExpiresAt: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.members.id, member.id));
+
+      const status =
+        emailErr instanceof EmailDeliveryError ? emailErr.statusCode : 502;
+      console.error(
+        `[4-H OTP] Brevo delivery failed for member #${member.id}:`,
+        emailErr instanceof Error ? emailErr.message : "Unknown error"
       );
-    } else {
-      console.info(
-        `[4-H DEV OTP] Verification code for ${member.membershipNumber}: ${otp}`
+      return NextResponse.json(
+        {
+          error:
+            "Unable to send verification email right now. Please try again in a moment.",
+        },
+        { status }
       );
     }
 
     return NextResponse.json({
       ok: true,
-      message: smtpConfigured
-        ? "A 6-digit verification code has been sent to your registered email address."
-        : "Verification code generated (local development mode: no SMTP configured).",
-      devOtpPreview:
-        process.env.NODE_ENV !== "production" && !smtpConfigured ? otp : undefined,
+      message: GENERIC_ACCEPTED_MESSAGE,
     });
   } catch (err) {
     console.error("OTP request error:", err);

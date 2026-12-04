@@ -1,4 +1,9 @@
-import { calculateAgeFromBirthDate } from "@/lib/validation";
+import {
+  calculateAgeFromBirthDate,
+  MAX_PROGRAM_ENTRIES,
+  MAX_PROGRAM_ENTRY_LENGTH,
+  normalizeProgramsReceived,
+} from "@/lib/validation";
 
 export type RegistrationStep = 1 | 2 | 3 | 4 | 5;
 
@@ -21,6 +26,9 @@ export interface RegistrationFormState {
   birthDate: string;
   sexAssignedAtBirth: string;
   interestArea: string;
+  programsReceived: string[];
+  rsbsaRegistered: boolean | null;
+  ncfrsRegistered: boolean | null;
   emergencyContactName: string;
   emergencyContactNumber: string;
   emergencyContactAddress: string;
@@ -141,6 +149,38 @@ export function validateRegistrationStep(
         focusId: "interestArea",
       };
     }
+    const rawEntries = Array.isArray(form.programsReceived) ? form.programsReceived : [];
+    const tooLongIdx = rawEntries.findIndex(
+      (entry) => entry.trim().length > MAX_PROGRAM_ENTRY_LENGTH
+    );
+    if (tooLongIdx !== -1) {
+      return {
+        valid: false,
+        error: `Each program entry must be ${MAX_PROGRAM_ENTRY_LENGTH} characters or fewer.`,
+        focusId: `program-entry-${tooLongIdx}`,
+      };
+    }
+    if (normalizeProgramsReceived(rawEntries).length > MAX_PROGRAM_ENTRIES) {
+      return {
+        valid: false,
+        error: `You can list up to ${MAX_PROGRAM_ENTRIES} programs or benefits.`,
+        focusId: "program-entry-0",
+      };
+    }
+    if (form.rsbsaRegistered !== true && form.rsbsaRegistered !== false) {
+      return {
+        valid: false,
+        error: "Please indicate whether you are RSBSA registered.",
+        focusId: "rsbsaRegistered-yes",
+      };
+    }
+    if (form.ncfrsRegistered !== true && form.ncfrsRegistered !== false) {
+      return {
+        valid: false,
+        error: "Please indicate whether you are NCFRS registered.",
+        focusId: "ncfrsRegistered-yes",
+      };
+    }
     return { valid: true };
   }
 
@@ -164,13 +204,6 @@ export function validateRegistrationStep(
         valid: false,
         error: "Please enter your emergency contact's address.",
         focusId: "emergencyContactAddress",
-      };
-    }
-    if (!hasPhoto) {
-      return {
-        valid: false,
-        error: "Please upload and confirm your ID photo.",
-        focusId: "step4-photo-upload",
       };
     }
     return { valid: true };

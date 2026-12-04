@@ -49,6 +49,9 @@ export interface CreateMemberInput extends DuplicateCandidateInput {
   sexAssignedAtBirth?: string | null;
   chapterAffiliationText?: string;
   interestArea: string;
+  programsReceived?: string[];
+  rsbsaRegistered?: boolean | null;
+  ncfrsRegistered?: boolean | null;
   eligibilityConfirmed?: boolean;
   guardianName?: string | null;
   guardianContact?: string | null;
@@ -268,6 +271,13 @@ export async function registerMemberWithDuplicateCheck(input: CreateMemberInput)
         birthDate: input.birthDate.trim(),
         sexAssignedAtBirth: input.sexAssignedAtBirth?.trim() || null,
         interestArea: input.interestArea.trim(),
+        programsReceived: Array.isArray(input.programsReceived)
+          ? input.programsReceived.map((s) => s.trim()).filter((s) => s.length > 0)
+          : [],
+        rsbsaRegistered:
+          typeof input.rsbsaRegistered === "boolean" ? input.rsbsaRegistered : null,
+        ncfrsRegistered:
+          typeof input.ncfrsRegistered === "boolean" ? input.ncfrsRegistered : null,
         eligibilityConfirmed: Boolean(input.eligibilityConfirmed),
         guardianName: input.guardianName?.trim() || null,
         guardianContact: input.guardianContact?.trim() || null,

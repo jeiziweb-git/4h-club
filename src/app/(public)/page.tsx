@@ -16,7 +16,7 @@ const COMMUNITY_TILES = [
     href: "/about",
     image: SITE_MEDIA.aboutStewardship.src,
     alt: SITE_MEDIA.aboutStewardship.alt,
-    position: "object-center",
+    position: "object-[center_20%]",
   },
   {
     title: "Learning by Doing",
@@ -38,9 +38,9 @@ const COMMUNITY_TILES = [
     title: "Make the Best Better",
     summary: "Four-fold development of Head, Heart, Hands, and Health through community service.",
     href: "/farms",
-    image: SITE_MEDIA.heroTerraces.src,
-    alt: SITE_MEDIA.heroTerraces.alt,
-    position: "object-right",
+    image: SITE_MEDIA.mulberryPlanting.src,
+    alt: SITE_MEDIA.mulberryPlanting.alt,
+    position: "object-center",
   },
 ];
 

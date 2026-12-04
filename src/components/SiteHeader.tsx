@@ -28,11 +28,17 @@ export function SiteHeader({ orgName = "4-H Club Calapan City Federation" }: { o
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [portalContainer, setPortalContainer] = useState<HTMLElement | null>(null);
   const [openMenu, setOpenMenu] = useState<"explore" | "membership" | null>(null);
   const navRef = useRef<HTMLDivElement | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const wasMobileOpenRef = useRef(false);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Post-mount portal container initialization to prevent SSR hydration mismatch
+    setPortalContainer(document.body);
+  }, []);
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -334,7 +340,7 @@ export function SiteHeader({ orgName = "4-H Club Calapan City Federation" }: { o
       </header>
 
       {/* Full-Screen Mobile Navigation Sheet */}
-      {typeof document !== "undefined" &&
+      {portalContainer &&
         createPortal(
           <div
             id="mobile-fullscreen-nav"
@@ -439,7 +445,7 @@ export function SiteHeader({ orgName = "4-H Club Calapan City Federation" }: { o
               </Link>
             </div>
           </div>,
-          document.body
+          portalContainer
         )}
 
       <GlobalSearchOverlay

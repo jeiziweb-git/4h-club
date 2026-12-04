@@ -67,6 +67,9 @@ interface MemberProfilePayload {
     birthDate: string;
     sexAssignedAtBirth?: string | null;
     interestArea: string;
+    programsReceived?: string[] | null;
+    rsbsaRegistered?: boolean | null;
+    ncfrsRegistered?: boolean | null;
     guardianName?: string | null;
     guardianContact?: string | null;
     emergencyContactName?: string | null;
@@ -1001,6 +1004,41 @@ export function MemberProfileClient({
                       <dt className="text-[#828D6C]">Approved Date</dt>
                       <dd className="text-[#172E23]">
                         {m.approvedAt ? new Date(m.approvedAt).toLocaleDateString() : "—"}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-[#828D6C]">RSBSA Registered</dt>
+                      <dd className="font-medium text-[#172E23]">
+                        {m.rsbsaRegistered === true
+                          ? "Yes"
+                          : m.rsbsaRegistered === false
+                            ? "No"
+                            : "Not Provided"}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-[#828D6C]">NCFRS Registered</dt>
+                      <dd className="font-medium text-[#172E23]">
+                        {m.ncfrsRegistered === true
+                          ? "Yes"
+                          : m.ncfrsRegistered === false
+                            ? "No"
+                            : "Not Provided"}
+                      </dd>
+                    </div>
+                    <div className="border-t border-[#172E23]/10 pt-2">
+                      <dt className="text-[#828D6C]">4-H / DA Programs Received</dt>
+                      <dd className="mt-1 text-[#172E23]">
+                        {Array.isArray(m.programsReceived) &&
+                        m.programsReceived.length > 0 ? (
+                          <ul className="list-disc space-y-0.5 pl-4">
+                            {m.programsReceived.map((prog, idx) => (
+                              <li key={idx}>{prog}</li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <span className="text-[#828D6C]">None provided</span>
+                        )}
                       </dd>
                     </div>
                   </dl>

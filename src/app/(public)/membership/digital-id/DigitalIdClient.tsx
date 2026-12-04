@@ -10,7 +10,11 @@ import { StatusBadge } from "@/components/ui/badge";
 import { MemberIdPhotoUploader } from "@/components/ui/MemberIdPhotoUploader";
 import { toast } from "@/components/ui/toast";
 import { downloadIdCardSidePng } from "@/lib/id-card-canvas";
-import type { IdCardMemberData, IdTemplateRecord } from "@/lib/id-template";
+import {
+  resolvePhotoSlotAspectRatio,
+  type IdCardMemberData,
+  type IdTemplateRecord,
+} from "@/lib/id-template";
 import { UI } from "@/lib/ui";
 import { formatConsentSourceLabel } from "@/lib/membership-consent";
 
@@ -610,7 +614,7 @@ export function DigitalIdClient() {
                 <p className="text-xs text-[#738269]">
                   {card.profilePhotoUrl
                     ? "Your approved ID photo is active on your Digital Membership ID."
-                    : "No approved ID photo on file yet. Upload a portrait photo for admin review."}
+                    : "Uploading a personal photo is optional. Your Digital Membership ID remains viewable and downloadable using the default placeholder until you upload a photo and an administrator approves it."}
                 </p>
               </div>
               {card.photoReviewStatus && card.photoReviewStatus !== "none" && (
@@ -618,7 +622,7 @@ export function DigitalIdClient() {
                   status={card.photoReviewStatus}
                   label={
                     card.photoReviewStatus === "pending"
-                      ? "Pending Review"
+                      ? "Pending Admin Review"
                       : card.photoReviewStatus === "approved"
                         ? "Photo Approved"
                         : "Photo Rejected"
@@ -641,10 +645,10 @@ export function DigitalIdClient() {
                   className="h-14 w-11 rounded-lg border border-amber-700/25 object-cover"
                 />
                 <div>
-                  <p className="font-semibold">Replacement photo awaiting admin approval</p>
+                  <p className="font-semibold">Pending Admin Review</p>
                   <p className="text-amber-900/80">
-                    Your previous approved photo (if any) remains active until this submission
-                    is approved.
+                    Your previous approved photo (or default placeholder) remains active on
+                    your official ID until this submission is approved.
                   </p>
                 </div>
               </div>
@@ -652,10 +656,15 @@ export function DigitalIdClient() {
 
             <MemberIdPhotoUploader
               mode="immediate"
-              currentPhotoUrl={card.pendingPhotoUrl || card.profilePhotoUrl}
+              photoAspectRatio={resolvePhotoSlotAspectRatio(
+                card.activeTemplate?.config ?? null
+              )}
+              currentPhotoUrl={card.profilePhotoUrl}
+              placeholderUrl="/images/profile-placeholder.jpg"
+              uploadButtonLabel="Upload ID Photo"
               uploading={photoUploading}
-              label="Upload or Replace ID Photo"
-              helperText="JPEG, PNG, or WebP (max 5 MB). Newly uploaded photos enter admin review before appearing on official IDs."
+              label="Upload or Replace ID Photo (Optional)"
+              helperText="Optional. JPEG, PNG, or WebP (max 5 MB). Newly uploaded photos enter Pending Admin Review before appearing on official IDs."
               onUpload={async (file) => {
                 setPhotoUploading(true);
                 try {

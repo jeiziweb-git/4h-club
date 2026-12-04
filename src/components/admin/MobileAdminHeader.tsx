@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, Menu, X } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import { resolveAdminMobileRoute } from "@/lib/admin-navigation";
 
@@ -10,12 +10,16 @@ interface MobileAdminHeaderProps {
   pathname: string;
   adminName: string;
   avatarUrl?: string | null;
+  menuOpen: boolean;
+  onMenuToggle: () => void;
 }
 
 export function MobileAdminHeader({
   pathname,
   adminName,
   avatarUrl,
+  menuOpen,
+  onMenuToggle,
 }: MobileAdminHeaderProps) {
   const [scrolled, setScrolled] = useState(false);
   const routeMeta = resolveAdminMobileRoute(pathname);
@@ -71,26 +75,43 @@ export function MobileAdminHeader({
           </div>
         )}
 
-        <Link
-          href="/admin/profile"
-          aria-label="My Profile"
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-opacity active:opacity-80"
-        >
-          <span className="h-8 w-8 overflow-hidden rounded-full border border-[#172E23]/20 bg-[#172E23] text-[#DCEB97]">
-            {avatarUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={avatarUrl}
-                alt={adminName}
-                className="h-full w-full object-cover"
-              />
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Link
+            href="/admin/profile"
+            aria-label="My Profile"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-opacity active:opacity-80"
+          >
+            <span className="h-8 w-8 overflow-hidden rounded-full border border-[#172E23]/20 bg-[#172E23] text-[#DCEB97]">
+              {avatarUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={avatarUrl}
+                  alt={adminName}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <span className="flex h-full w-full items-center justify-center text-[11px] font-semibold">
+                  {initials}
+                </span>
+              )}
+            </span>
+          </Link>
+
+          <button
+            type="button"
+            onClick={onMenuToggle}
+            aria-expanded={menuOpen}
+            aria-controls="mobile-admin-fullscreen-nav"
+            aria-label={menuOpen ? "Close admin navigation menu" : "Open admin navigation menu"}
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#172E23]/15 bg-white text-[#172E23] transition-colors hover:bg-[#F5F4EE] active:bg-[#172E23]/10"
+          >
+            {menuOpen ? (
+              <X className="h-4 w-4" aria-hidden="true" />
             ) : (
-              <span className="flex h-full w-full items-center justify-center text-[11px] font-semibold">
-                {initials}
-              </span>
+              <Menu className="h-4 w-4" aria-hidden="true" />
             )}
-          </span>
-        </Link>
+          </button>
+        </div>
       </div>
     </header>
   );

@@ -13,6 +13,8 @@ export interface MemberIdPhotoUploaderProps {
   currentPhotoUrl?: string | null;
   mode?: "deferred" | "immediate";
   photoAspectRatio?: number | null;
+  placeholderUrl?: string | null;
+  uploadButtonLabel?: string;
   onPhotoReady?: (file: File | null) => void;
   onUpload?: (file: File) => Promise<void>;
   uploading?: boolean;
@@ -24,6 +26,8 @@ export function MemberIdPhotoUploader({
   currentPhotoUrl,
   mode = "deferred",
   photoAspectRatio,
+  placeholderUrl,
+  uploadButtonLabel = "Upload Photo",
   onPhotoReady,
   onUpload,
   uploading = false,
@@ -383,10 +387,10 @@ export function MemberIdPhotoUploader({
             style={{ aspectRatio: String(cropSpec.aspectRatio) }}
             className="flex w-24 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#172E23]/15 bg-white text-[#828D6C]"
           >
-            {displayPreview ? (
+            {displayPreview || placeholderUrl ? (
               <img
-                src={displayPreview}
-                alt="Member ID photo preview"
+                src={displayPreview || placeholderUrl!}
+                alt={displayPreview ? "Member ID photo preview" : "Default ID placeholder"}
                 className="h-full w-full object-cover"
               />
             ) : (
@@ -404,7 +408,7 @@ export function MemberIdPhotoUploader({
                 className={UI.btnSecondary}
               >
                 <Camera className="h-4 w-4" aria-hidden="true" />
-                {displayPreview ? "Replace Photo" : "Upload Photo"}
+                {displayPreview ? "Replace Photo" : uploadButtonLabel}
               </button>
 
               {sourceUrl && (

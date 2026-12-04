@@ -62,6 +62,28 @@ export async function POST(request: Request) {
     }
 
     if (hashToken(parsed.data.otp) !== member.otpCodeHash) {
+      const attemptLimit = await checkRateLimit(
+        `otp_verify_fail:${member.membershipNumber}`,
+        5,
+        1000 * 60 * 15
+      );
+      if (!attemptLimit.allowed) {
+        await db
+          .update(schema.members)
+          .set({
+            otpCodeHash: null,
+            otpExpiresAt: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.members.id, member.id));
+        return NextResponse.json(
+          {
+            error:
+              "Too many incorrect verification attempts. Please request a new verification code.",
+          },
+          { status: 429 }
+        );
+      }
       return NextResponse.json(
         { error: "Incorrect verification code." },
         { status: 400 }

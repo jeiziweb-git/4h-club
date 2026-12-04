@@ -93,6 +93,18 @@ export function buildFullName(
   return (fallbackFullName ?? "").trim();
 }
 
+export const MAX_PROGRAM_ENTRIES = 20;
+export const MAX_PROGRAM_ENTRY_LENGTH = 120;
+
+export function normalizeProgramsReceived(entries: unknown): string[] {
+  if (!Array.isArray(entries)) return [];
+  return entries
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0)
+    .slice(0, MAX_PROGRAM_ENTRIES);
+}
+
 export const membershipBaseObjectSchema = z.object({
   fullName: z.string().trim().max(120).optional().default(""),
   firstName: z.string().trim().max(60).optional().nullable(),
@@ -120,6 +132,22 @@ export const membershipBaseObjectSchema = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Birth date must be in YYYY-MM-DD format"),
   sexAssignedAtBirth: z.string().trim().max(40).optional().nullable(),
   interestArea: z.string().trim().min(2, "Select a primary interest area").max(100),
+  programsReceived: z
+    .array(
+      z
+        .string()
+        .trim()
+        .max(
+          MAX_PROGRAM_ENTRY_LENGTH,
+          `Each program entry must be ${MAX_PROGRAM_ENTRY_LENGTH} characters or fewer`
+        )
+    )
+    .max(MAX_PROGRAM_ENTRIES, `You can list up to ${MAX_PROGRAM_ENTRIES} programs`)
+    .optional()
+    .default([])
+    .transform((arr) => arr.filter((item) => item.length > 0)),
+  rsbsaRegistered: z.boolean().nullable().optional(),
+  ncfrsRegistered: z.boolean().nullable().optional(),
   eligibilityConfirmed: z.boolean().optional().default(false),
   guardianName: z.string().trim().max(120).optional().nullable(),
   guardianContact: z.string().trim().max(30).optional().nullable(),
@@ -157,6 +185,12 @@ export const membershipRegistrationSchema = membershipBaseObjectSchema
       .trim()
       .min(5, "Emergency contact address is required")
       .max(240),
+    rsbsaRegistered: z.boolean({
+      error: "Please indicate whether you are RSBSA registered",
+    }),
+    ncfrsRegistered: z.boolean({
+      error: "Please indicate whether you are NCFRS registered",
+    }),
     eligibilityConfirmed: z.literal(true, {
       error: "Please confirm that you meet the 4-H Club membership eligibility requirements.",
     }),

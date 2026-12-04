@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Search } from "lucide-react";
+import { SITE_MEDIA } from "@/lib/media";
 import { UI } from "@/lib/ui";
 
 interface PublicArticle {
@@ -106,7 +107,7 @@ export function NewsExplorer({ articles }: { articles: PublicArticle[] }) {
               </div>
               <div className="lg:col-span-5">
                 <img
-                  src={featured.imageUrl || "/images/community-harvest.jpg"}
+                  src={featured.imageUrl || SITE_MEDIA.communityHarvest.src}
                   alt={featured.title}
                   className="aspect-[16/10] w-full rounded-sm border border-[#18382B]/15 object-cover"
                 />

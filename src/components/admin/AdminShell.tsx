@@ -81,6 +81,7 @@ export function AdminShell({
   const [loginForm, setLoginForm] = useState({ email: "", password: "" });
   const [loginError, setLoginError] = useState("");
   const [loginLoading, setLoginLoading] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
@@ -249,6 +250,8 @@ export function AdminShell({
         pathname={pathname}
         adminName={profileOverride.name ?? admin.name}
         avatarUrl={profileOverride.avatarUrl}
+        menuOpen={mobileMenuOpen}
+        onMenuToggle={() => setMobileMenuOpen((prev) => !prev)}
       />
 
       {/* Shared Forest-Green Desktop Admin Sidebar */}
@@ -343,9 +346,11 @@ export function AdminShell({
         </div>
       </aside>
 
-      <main className="min-w-0 flex-1 px-4 pt-2 pb-24 sm:px-6 lg:p-8">{children}</main>
+      <main className="min-w-0 flex-1 px-4 pt-2 pb-10 sm:px-6 lg:p-8">{children}</main>
 
       <MobileAdminMenu
+        open={mobileMenuOpen}
+        onClose={() => setMobileMenuOpen(false)}
         pathname={pathname}
         adminName={profileOverride.name ?? admin.name}
         adminRole={admin.role}

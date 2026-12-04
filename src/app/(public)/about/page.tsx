@@ -104,7 +104,7 @@ export default async function AboutPage() {
               <img
                 src={SITE_MEDIA.aboutStewardship.src}
                 alt={SITE_MEDIA.aboutStewardship.alt}
-                className="aspect-[16/9] w-full object-cover object-center"
+                className="aspect-[16/9] w-full object-cover object-[center_22%]"
               />
             </div>
             <div className="mt-3 rounded-xl border-l-4 border-[#DCEB97] bg-[#F5F4EE] p-3.5 text-xs text-[#202520]/80 lg:absolute lg:bottom-4 lg:left-4 lg:mt-0 lg:max-w-xs lg:shadow-md">
