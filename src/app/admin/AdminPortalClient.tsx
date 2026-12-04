@@ -1109,14 +1109,19 @@ export function AdminPortalClient({
                               setStatusMsg(d.error || "Unable to approve member.");
                               return;
                             }
+                            const emailStatus = d.emailNotification?.status;
                             const feedback =
-                              d.emailNotification?.status === "sent"
-                                ? `Member approved. Notification email submitted. (${d.item.membershipNumber})`
-                                : d.emailNotification?.status === "failed"
-                                  ? `Member approved, but notification email could not be sent. (${d.item.membershipNumber})`
+                              emailStatus === "accepted"
+                                ? `Member approved. Approval email submitted to Brevo. (${d.item.membershipNumber})`
+                                : emailStatus === "failed"
+                                  ? "Member approved, but the notification email failed. You can retry from the Member Profile."
                                   : `Approved ${d.item.fullName} — Official ID: ${d.item.membershipNumber}`;
                             setStatusMsg(feedback);
-                            toast.success(feedback);
+                            if (emailStatus === "failed") {
+                              toast.error(feedback);
+                            } else {
+                              toast.success(feedback);
+                            }
                             loadTabData();
                           } finally {
                             setMemberActionLoading(false);
@@ -1545,14 +1550,19 @@ export function AdminPortalClient({
                                           setStatusMsg(d.error || "Unable to approve member.");
                                           return;
                                         }
+                                        const emailStatus = d.emailNotification?.status;
                                         const feedback =
-                                          d.emailNotification?.status === "sent"
-                                            ? `Member approved. Notification email submitted. (${d.item.membershipNumber})`
-                                            : d.emailNotification?.status === "failed"
-                                              ? `Member approved, but notification email could not be sent. (${d.item.membershipNumber})`
+                                          emailStatus === "accepted"
+                                            ? `Member approved. Approval email submitted to Brevo. (${d.item.membershipNumber})`
+                                            : emailStatus === "failed"
+                                              ? "Member approved, but the notification email failed. You can retry from the Member Profile."
                                               : `Approved ${d.item.fullName} — Official ID: ${d.item.membershipNumber}`;
                                         setStatusMsg(feedback);
-                                        toast.success(feedback);
+                                        if (emailStatus === "failed") {
+                                          toast.error(feedback);
+                                        } else {
+                                          toast.success(feedback);
+                                        }
                                         loadTabData();
                                       } finally {
                                         setMemberActionLoading(false);

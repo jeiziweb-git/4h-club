@@ -6,6 +6,7 @@ import {
   classifyEmailFailureCategory,
   DIGITAL_ID_PORTAL_URL,
   EmailDeliveryError,
+  formatFailureCategoryLabel,
   getBrevoConfig,
   isBrevoConfigured,
   MEMBERSHIP_APPROVAL_SUBJECT,
@@ -124,6 +125,36 @@ test("sendMembershipApprovalEmail sends via Brevo and classifyEmailFailureCatego
     assert.equal(
       classifyEmailFailureCategory(new EmailDeliveryError("Brevo delivery failed (400): bad", 502)),
       "provider_rejected"
+    );
+    assert.equal(
+      classifyEmailFailureCategory(
+        new EmailDeliveryError(
+          "Brevo delivery failed (401): We have detected an unrecognised IP address",
+          502,
+          { providerStatus: 401, providerCode: "unauthorized" }
+        )
+      ),
+      "unauthorized_ip"
+    );
+    assert.equal(
+      classifyEmailFailureCategory(
+        new EmailDeliveryError("Brevo delivery failed (401): Key not found", 502, {
+          providerStatus: 401,
+          providerCode: "unauthorized",
+        })
+      ),
+      "invalid_api_key"
+    );
+    assert.equal(
+      classifyEmailFailureCategory(
+        new EmailDeliveryError("Brevo delivery failed (429): Too many requests", 502, {
+          providerStatus: 429,
+        })
+      ),
+      "rate_limited"
+    );
+    assert.ok(
+      formatFailureCategoryLabel("unauthorized_ip").includes("IP restrictions")
     );
   } finally {
     if (prevKey === undefined) delete process.env.BREVO_API_KEY;
@@ -312,6 +343,36 @@ test("sendMembershipApprovalEmail sends via Brevo and classifyEmailFailureCatego
     assert.equal(
       classifyEmailFailureCategory(new EmailDeliveryError("Brevo delivery failed (400): bad", 502)),
       "provider_rejected"
+    );
+    assert.equal(
+      classifyEmailFailureCategory(
+        new EmailDeliveryError(
+          "Brevo delivery failed (401): We have detected an unrecognised IP address",
+          502,
+          { providerStatus: 401, providerCode: "unauthorized" }
+        )
+      ),
+      "unauthorized_ip"
+    );
+    assert.equal(
+      classifyEmailFailureCategory(
+        new EmailDeliveryError("Brevo delivery failed (401): Key not found", 502, {
+          providerStatus: 401,
+          providerCode: "unauthorized",
+        })
+      ),
+      "invalid_api_key"
+    );
+    assert.equal(
+      classifyEmailFailureCategory(
+        new EmailDeliveryError("Brevo delivery failed (429): Too many requests", 502, {
+          providerStatus: 429,
+        })
+      ),
+      "rate_limited"
+    );
+    assert.ok(
+      formatFailureCategoryLabel("unauthorized_ip").includes("IP restrictions")
     );
   } finally {
     if (prevKey === undefined) delete process.env.BREVO_API_KEY;

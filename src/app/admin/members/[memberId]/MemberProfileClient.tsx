@@ -50,6 +50,7 @@ import {
 import { formatConsentSourceLabel } from "@/lib/membership-consent";
 import { getPublicDirectoryEligibilityStatus } from "@/lib/public-directory-eligibility";
 import { INTEREST_AREAS, SEX_ASSIGNED_AT_BIRTH_OPTIONS } from "@/lib/validation";
+import { formatFailureCategoryLabel } from "@/lib/email";
 import { UI } from "@/lib/ui";
 
 type ProfileTab = "overview" | "chapter" | "officers" | "farms" | "history";
@@ -179,13 +180,13 @@ interface MemberProfilePayload {
     createdAt: string;
   }>;
   approvalNotification?: {
-    status: "sending" | "sent" | "failed";
+    status: "pending" | "sending" | "accepted" | "failed";
     providerMessageId: string | null;
     attemptCount: number;
-    maxAttempts: number;
     failureCategory: string | null;
     lastAttemptedAt: string;
-    sentAt: string | null;
+    lastAcceptedAt: string | null;
+    cooldownRemainingSeconds: number;
   } | null;
 }
 
@@ -219,6 +220,7 @@ export function MemberProfileClient({
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [retryEmailBusy, setRetryEmailBusy] = useState(false);
+  const [resendConfirmOpen, setResendConfirmOpen] = useState(false);
   const [statusActionBusy, setStatusActionBusy] = useState(false);
   const [revokeModalOpen, setRevokeModalOpen] = useState(false);
   const [revokeReason, setRevokeReason] = useState("");
@@ -772,13 +774,18 @@ export function MemberProfileClient({
                                       toast.error(d.error || "Unable to approve member.");
                                       return;
                                     }
+                                    const emailStatus = d.emailNotification?.status;
                                     const msg =
-                                      d.emailNotification?.status === "sent"
-                                        ? "Member approved. Notification email submitted."
-                                        : d.emailNotification?.status === "failed"
-                                          ? "Member approved, but notification email could not be sent."
+                                      emailStatus === "accepted"
+                                        ? "Member approved. Approval email submitted to Brevo."
+                                        : emailStatus === "failed"
+                                          ? "Member approved, but the notification email failed. You can retry from the Member Profile."
                                           : `Member approved (${d.item?.membershipNumber ?? ""}).`;
-                                    toast.success(msg);
+                                    if (emailStatus === "failed") {
+                                      toast.error(msg);
+                                    } else {
+                                      toast.success(msg);
+                                    }
                                     await loadProfile();
                                   } finally {
                                     setStatusActionBusy(false);
@@ -964,13 +971,18 @@ export function MemberProfileClient({
                               toast.error(d.error || "Unable to approve member.");
                               return;
                             }
+                            const emailStatus = d.emailNotification?.status;
                             const msg =
-                              d.emailNotification?.status === "sent"
-                                ? "Member approved. Notification email submitted."
-                                : d.emailNotification?.status === "failed"
-                                  ? "Member approved, but notification email could not be sent."
+                              emailStatus === "accepted"
+                                ? "Member approved. Approval email submitted to Brevo."
+                                : emailStatus === "failed"
+                                  ? "Member approved, but the notification email failed. You can retry from the Member Profile."
                                   : `Member approved (${d.item?.membershipNumber ?? ""}).`;
-                            toast.success(msg);
+                            if (emailStatus === "failed") {
+                              toast.error(msg);
+                            } else {
+                              toast.success(msg);
+                            }
                             await loadProfile();
                           } finally {
                             setStatusActionBusy(false);
@@ -1408,101 +1420,90 @@ export function MemberProfileClient({
 
                 {m.approvalStatus === "approved" && !m.isRevoked && !m.isArchived && (
                   <div className="rounded-2xl border border-[#172E23]/12 bg-white p-6 md:col-span-2">
-                    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                      <div>
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="space-y-2.5">
                         <h2 className="text-sm font-semibold uppercase tracking-[0.12em] text-[#828D6C]">
-                          Approval Notification Email
+                          Approval Email
                         </h2>
-                        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
                           <span
-                            className={`inline-flex rounded-full px-2.5 py-0.5 font-semibold capitalize ${
-                              data?.approvalNotification?.status === "sent"
+                            className={`inline-flex rounded-full px-2.5 py-0.5 font-semibold ${
+                              data?.approvalNotification?.status === "accepted"
                                 ? "bg-[#DCEB97] text-[#172E23]"
                                 : data?.approvalNotification?.status === "failed"
                                   ? "bg-red-100 text-red-800"
                                   : "bg-[#F5F4EE] text-[#172E23]/75"
                             }`}
                           >
-                            {data?.approvalNotification?.status === "sent"
-                              ? "Sent"
+                            {data?.approvalNotification?.status === "accepted"
+                              ? "Accepted by Provider"
                               : data?.approvalNotification?.status === "failed"
-                                ? "Delivery Failed"
+                                ? "Failed"
                                 : data?.approvalNotification?.status === "sending"
                                   ? "Sending"
-                                  : "Not Sent"}
+                                  : data?.approvalNotification?.status === "pending"
+                                    ? "Pending"
+                                    : "Not Sent Yet"}
                           </span>
                           {data?.approvalNotification && (
                             <span className="text-[#828D6C]">
-                              Attempts: {data.approvalNotification.attemptCount} /{" "}
-                              {data.approvalNotification.maxAttempts}
+                              Attempts: {data.approvalNotification.attemptCount}
                             </span>
                           )}
-                          {data?.approvalNotification?.sentAt && (
-                            <span className="text-[#828D6C]">
-                              Sent{" "}
-                              {new Date(
-                                data.approvalNotification.sentAt
-                              ).toLocaleString()}
-                            </span>
-                          )}
-                          {data?.approvalNotification?.status === "failed" &&
-                            data.approvalNotification.failureCategory && (
-                              <span className="font-mono text-red-700">
-                                ({data.approvalNotification.failureCategory})
-                              </span>
-                            )}
                         </div>
+                        <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 text-xs sm:grid-cols-2">
+                          <div>
+                            <dt className="text-[#828D6C]">Last Attempt</dt>
+                            <dd className="font-medium text-[#172E23]">
+                              {data?.approvalNotification?.lastAttemptedAt
+                                ? new Date(
+                                    data.approvalNotification.lastAttemptedAt
+                                  ).toLocaleString()
+                                : "None recorded"}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[#828D6C]">
+                              Last Successful Provider Acceptance
+                            </dt>
+                            <dd className="font-medium text-[#172E23]">
+                              {data?.approvalNotification?.lastAcceptedAt
+                                ? new Date(
+                                    data.approvalNotification.lastAcceptedAt
+                                  ).toLocaleString()
+                                : "None yet"}
+                            </dd>
+                          </div>
+                        </dl>
+                        {data?.approvalNotification?.status === "failed" &&
+                          data.approvalNotification.failureCategory && (
+                            <p className="text-xs font-medium text-red-700">
+                              Failure Reason:{" "}
+                              {formatFailureCategoryLabel(
+                                data.approvalNotification.failureCategory
+                              )}
+                            </p>
+                          )}
                       </div>
 
-                      {isSuperAdmin &&
-                        data?.approvalNotification?.status !== "sent" &&
-                        data?.approvalNotification?.status !== "sending" &&
-                        (data?.approvalNotification?.attemptCount ?? 0) <
-                          (data?.approvalNotification?.maxAttempts ?? 3) && (
-                          <button
-                            type="button"
-                            disabled={retryEmailBusy}
-                            onClick={async () => {
-                              setRetryEmailBusy(true);
-                              try {
-                                const res = await fetch(
-                                  `/api/admin/members/${m.id}/approval-email`,
-                                  { method: "POST" }
-                                );
-                                const resData = (await res
-                                  .json()
-                                  .catch(() => ({}))) as {
-                                  ok?: boolean;
-                                  error?: string;
-                                  message?: string;
-                                };
-                                if (!res.ok || !resData.ok) {
-                                  toast.error(
-                                    resData.error ||
-                                      "Notification email could not be sent."
-                                  );
-                                } else {
-                                  toast.success(
-                                    resData.message ||
-                                      "Notification email submitted."
-                                  );
-                                }
-                                await loadProfile();
-                              } catch {
-                                toast.error(
-                                  "Network error while retrying approval notification."
-                                );
-                              } finally {
-                                setRetryEmailBusy(false);
-                              }
-                            }}
-                            className={UI.btnSecondary}
-                          >
-                            {retryEmailBusy
-                              ? "Sending..."
-                              : "Retry Approval Email"}
-                          </button>
-                        )}
+                      {isSuperAdmin && (
+                        <button
+                          type="button"
+                          disabled={
+                            retryEmailBusy ||
+                            data?.approvalNotification?.status === "sending" ||
+                            (data?.approvalNotification?.cooldownRemainingSeconds ?? 0) > 0
+                          }
+                          onClick={() => setResendConfirmOpen(true)}
+                          className={`shrink-0 ${UI.btnSecondary}`}
+                        >
+                          {retryEmailBusy
+                            ? "Sending..."
+                            : (data?.approvalNotification?.cooldownRemainingSeconds ?? 0) > 0
+                              ? `Resend (${data?.approvalNotification?.cooldownRemainingSeconds}s)`
+                              : "Resend Approval Email"}
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -2870,6 +2871,75 @@ export function MemberProfileClient({
           </div>
         </form>
       </AdminModal>
+
+      {m && (
+        <AdminModal
+          open={resendConfirmOpen}
+          onClose={() => {
+            if (!retryEmailBusy) setResendConfirmOpen(false);
+          }}
+          title="Resend Approval Email?"
+          subtitle={`Send a Membership Approval email to ${m.email} using existing Official Membership ID ${m.membershipNumber ?? ""}.`}
+          maxWidthClassName="max-w-md"
+          footer={
+            <>
+              <button
+                type="button"
+                disabled={retryEmailBusy}
+                onClick={() => setResendConfirmOpen(false)}
+                className={UI.btnSecondary}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={retryEmailBusy}
+                onClick={async () => {
+                  setRetryEmailBusy(true);
+                  try {
+                    const res = await fetch(
+                      `/api/admin/members/${m.id}/approval-email`,
+                      { method: "POST" }
+                    );
+                    const resData = (await res.json().catch(() => ({}))) as {
+                      ok?: boolean;
+                      error?: string;
+                      message?: string;
+                    };
+                    if (!res.ok || !resData.ok) {
+                      toast.error(
+                        resData.error || "Notification email failed."
+                      );
+                    } else {
+                      toast.success(
+                        resData.message ||
+                          "Approval notification submitted successfully."
+                      );
+                      setResendConfirmOpen(false);
+                    }
+                    await loadProfile();
+                  } catch {
+                    toast.error(
+                      "Network error while resending approval notification."
+                    );
+                  } finally {
+                    setRetryEmailBusy(false);
+                  }
+                }}
+                className={UI.btnPrimary}
+              >
+                {retryEmailBusy ? "Sending..." : "Confirm & Send"}
+              </button>
+            </>
+          }
+        >
+          <p className="text-xs leading-relaxed text-[#202520]/80">
+            This will submit a new Membership Approval notification through
+            Brevo without changing the member&apos;s approval status or
+            regenerating their Official Membership ID.
+          </p>
+        </AdminModal>
+      )}
 
       {m && (
         <AdminModal

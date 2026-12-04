@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAdminSession } from "@/lib/auth";
 import {
   ApprovalRetryError,
-  retryMembershipApprovalEmail,
+  resendMembershipApprovalEmail,
 } from "@/lib/approval-email-notification";
 import { getClientIp } from "@/lib/rate-limit";
 
@@ -18,7 +18,7 @@ export async function POST(
       return NextResponse.json({ error: "Invalid member ID." }, { status: 400 });
     }
 
-    const emailNotification = await retryMembershipApprovalEmail({
+    const emailNotification = await resendMembershipApprovalEmail({
       memberId,
       actorAdminId: admin.adminId,
       ipAddress: getClientIp(request),
@@ -28,7 +28,7 @@ export async function POST(
       return NextResponse.json(
         {
           ok: false,
-          error: "Notification email could not be sent.",
+          error: "Notification email failed.",
           emailNotification,
         },
         { status: 502 }
@@ -37,7 +37,7 @@ export async function POST(
 
     return NextResponse.json({
       ok: true,
-      message: "Notification email submitted.",
+      message: "Approval notification submitted successfully.",
       emailNotification,
     });
   } catch (err) {
@@ -53,9 +53,9 @@ export async function POST(
     if (err instanceof ApprovalRetryError) {
       return NextResponse.json({ error: err.message }, { status: err.statusCode });
     }
-    console.error("Approval email retry error:", err);
+    console.error("Approval email resend error:", err);
     return NextResponse.json(
-      { error: "Failed to retry approval notification email." },
+      { error: "Failed to resend approval notification email." },
       { status: 500 }
     );
   }

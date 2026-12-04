@@ -23,10 +23,7 @@ import {
   MemberNotFoundError,
   permanentlyDeleteMembers,
 } from "@/lib/member-deletion";
-import {
-  resetApprovalNotificationForRestore,
-  sendInitialMembershipApprovalEmail,
-} from "@/lib/approval-email-notification";
+import { sendApprovalNotificationForEvent } from "@/lib/approval-email-notification";
 
 export async function GET(request: Request) {
   try {
@@ -614,10 +611,6 @@ export async function PATCH(request: Request) {
         issuedByAdminId: admin.adminId,
       });
 
-      if (target.isRevoked) {
-        await resetApprovalNotificationForRestore(target.id);
-      }
-
       await recordAuditLog({
         actorType: "admin",
         actorId: admin.adminId,
@@ -630,9 +623,14 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ item: updated[0] });
     }
 
-    // Approval triggers atomic server-side ID issuance
+    // Approval triggers atomic server-side ID issuance and per-event email notification
     if (body.approvalStatus === "approved") {
-      const { member: approvedMember, newlyIssued } = await db.transaction((tx) =>
+      const {
+        member: approvedMember,
+        newlyIssued,
+        newlyApproved,
+        approvalRecordId,
+      } = await db.transaction((tx) =>
         approveMemberInTransaction(tx, target.id, admin.adminId, admin.name)
       );
 
@@ -645,13 +643,18 @@ export async function PATCH(request: Request) {
         details: {
           membershipNumber: approvedMember.membershipNumber,
           newlyIssued,
+          newlyApproved,
+          approvalRecordId,
         },
       });
 
-      const emailNotification = newlyIssued
-        ? await sendInitialMembershipApprovalEmail(approvedMember.id)
+      const emailNotification = newlyApproved
+        ? await sendApprovalNotificationForEvent(
+            approvedMember.id,
+            approvalRecordId
+          )
         : {
-            status: "already_sent" as const,
+            status: "already_processed" as const,
             messageId: null,
             failureCategory: null,
             attemptCount: 1,
@@ -660,6 +663,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json({
         item: approvedMember,
         newlyIssued,
+        newlyApproved,
         emailNotification,
       });
     }
@@ -780,7 +784,7 @@ export async function POST(request: Request) {
 
     const emailNotification =
       member.approvalStatus === "approved"
-        ? await sendInitialMembershipApprovalEmail(member.id)
+        ? await sendApprovalNotificationForEvent(member.id)
         : null;
 
     return NextResponse.json(

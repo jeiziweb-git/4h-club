@@ -1,4 +1,4 @@
-import { and, eq, lt } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { recordAuditLog } from "@/lib/audit";
 import {
@@ -7,13 +7,14 @@ import {
 } from "@/lib/email";
 
 export const APPROVAL_NOTIFICATION_TYPE = "membership_approval";
-export const MAX_APPROVAL_EMAIL_ATTEMPTS = 3;
+export const RESEND_COOLDOWN_SECONDS = 60;
 
 export type ApprovalEmailDeliveryStatus =
-  | "sent"
-  | "failed"
+  | "pending"
   | "sending"
-  | "already_sent"
+  | "accepted"
+  | "failed"
+  | "already_processed"
   | "not_applicable";
 
 export interface ApprovalEmailDispatchResult {
@@ -24,22 +25,28 @@ export interface ApprovalEmailDispatchResult {
 }
 
 export interface ApprovalNotificationSummary {
-  status: "sending" | "sent" | "failed";
+  status: "pending" | "sending" | "accepted" | "failed";
   providerMessageId: string | null;
   attemptCount: number;
-  maxAttempts: number;
   failureCategory: string | null;
   lastAttemptedAt: string;
-  sentAt: string | null;
+  lastAcceptedAt: string | null;
+  cooldownRemainingSeconds: number;
 }
 
-function isUndefinedTableError(err: unknown): boolean {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    "code" in err &&
-    (err as { code?: string }).code === "42P01"
-  );
+function normalizeStatus(
+  raw: string
+): "pending" | "sending" | "accepted" | "failed" {
+  if (raw === "sent" || raw === "accepted") return "accepted";
+  if (raw === "failed") return "failed";
+  if (raw === "sending") return "sending";
+  return "pending";
+}
+
+function isSchemaMissingError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null || !("code" in err)) return false;
+  const code = (err as { code?: string }).code;
+  return code === "42P01" || code === "42703";
 }
 
 function extractFirstName(
@@ -71,63 +78,77 @@ async function resolveMemberChapterName(
   return fallback || null;
 }
 
-export async function resetApprovalNotificationForRestore(
-  memberId: number
-): Promise<void> {
-  try {
-    const db = await getDb();
-    await db
-      .delete(schema.memberEmailNotifications)
-      .where(
-        and(
-          eq(schema.memberEmailNotifications.memberId, memberId),
-          eq(
-            schema.memberEmailNotifications.notificationType,
-            APPROVAL_NOTIFICATION_TYPE
-          )
-        )
-      );
-  } catch (err) {
-    if (isUndefinedTableError(err)) {
-      return;
-    }
-    console.error("Failed to reset approval notification on restore:", err);
-  }
-}
-
 export async function getApprovalNotificationSummary(
   memberId: number
 ): Promise<ApprovalNotificationSummary | null> {
   try {
     const db = await getDb();
-    const rows = await db
-      .select()
-      .from(schema.memberEmailNotifications)
-      .where(
-        and(
-          eq(schema.memberEmailNotifications.memberId, memberId),
-          eq(
-            schema.memberEmailNotifications.notificationType,
-            APPROVAL_NOTIFICATION_TYPE
+    const [latestRows, acceptedRows] = await Promise.all([
+      db
+        .select()
+        .from(schema.memberEmailNotifications)
+        .where(
+          and(
+            eq(schema.memberEmailNotifications.memberId, memberId),
+            eq(
+              schema.memberEmailNotifications.notificationType,
+              APPROVAL_NOTIFICATION_TYPE
+            )
           )
         )
-      )
-      .limit(1);
+        .orderBy(
+          desc(schema.memberEmailNotifications.lastAttemptedAt),
+          desc(schema.memberEmailNotifications.id)
+        )
+        .limit(1),
+      db
+        .select({
+          sentAt: schema.memberEmailNotifications.sentAt,
+          lastAttemptedAt: schema.memberEmailNotifications.lastAttemptedAt,
+        })
+        .from(schema.memberEmailNotifications)
+        .where(
+          and(
+            eq(schema.memberEmailNotifications.memberId, memberId),
+            eq(
+              schema.memberEmailNotifications.notificationType,
+              APPROVAL_NOTIFICATION_TYPE
+            ),
+            inArray(schema.memberEmailNotifications.status, ["accepted", "sent"])
+          )
+        )
+        .orderBy(
+          desc(schema.memberEmailNotifications.sentAt),
+          desc(schema.memberEmailNotifications.id)
+        )
+        .limit(1),
+    ]);
 
-    const row = rows[0];
+    const row = latestRows[0];
     if (!row) return null;
 
+    const elapsedSec = Math.floor(
+      (Date.now() - row.lastAttemptedAt.getTime()) / 1000
+    );
+    const cooldownRemainingSeconds = Math.max(
+      0,
+      RESEND_COOLDOWN_SECONDS - Math.max(0, elapsedSec)
+    );
+
+    const lastAccepted =
+      acceptedRows[0]?.sentAt ?? acceptedRows[0]?.lastAttemptedAt ?? null;
+
     return {
-      status: row.status as "sending" | "sent" | "failed",
+      status: normalizeStatus(row.status),
       providerMessageId: row.providerMessageId ?? null,
       attemptCount: row.attemptCount,
-      maxAttempts: MAX_APPROVAL_EMAIL_ATTEMPTS,
       failureCategory: row.failureCategory ?? null,
       lastAttemptedAt: row.lastAttemptedAt.toISOString(),
-      sentAt: row.sentAt ? row.sentAt.toISOString() : null,
+      lastAcceptedAt: lastAccepted ? lastAccepted.toISOString() : null,
+      cooldownRemainingSeconds,
     };
   } catch (err) {
-    if (isUndefinedTableError(err)) {
+    if (isSchemaMissingError(err)) {
       return null;
     }
     console.error("Failed to load approval notification summary:", err);
@@ -136,12 +157,14 @@ export async function getApprovalNotificationSummary(
 }
 
 /**
- * Sends the initial Membership Approval email after the database approval
- * transaction has committed. Uses a unique DB tracking row to prevent
- * duplicate sends from concurrent requests and never throws/rolls back approval.
+ * Sends a Membership Approval notification for a specific approval event
+ * (initial approval or reapproval after Pending/Restore). Deduplicates per
+ * approvalRecordId so concurrent requests for one approval cannot double-send,
+ * while future reapproval events remain free to send a new notification.
  */
-export async function sendInitialMembershipApprovalEmail(
-  memberId: number
+export async function sendApprovalNotificationForEvent(
+  memberId: number,
+  approvalRecordId?: number | null
 ): Promise<ApprovalEmailDispatchResult> {
   try {
     const db = await getDb();
@@ -180,8 +203,12 @@ export async function sendInitialMembershipApprovalEmail(
     }
 
     const now = new Date();
+    const eventKey = approvalRecordId
+      ? `approval:${approvalRecordId}`
+      : `approval-ts:${now.getTime()}`;
+
     let trackingId: number | null = null;
-    let trackingTableAvailable = true;
+    let trackingAvailable = true;
 
     try {
       const inserted = await db
@@ -189,6 +216,8 @@ export async function sendInitialMembershipApprovalEmail(
         .values({
           memberId: member.id,
           notificationType: APPROVAL_NOTIFICATION_TYPE,
+          eventKey,
+          approvalRecordId: approvalRecordId ?? null,
           status: "sending",
           attemptCount: 1,
           lastAttemptedAt: now,
@@ -199,13 +228,14 @@ export async function sendInitialMembershipApprovalEmail(
           target: [
             schema.memberEmailNotifications.memberId,
             schema.memberEmailNotifications.notificationType,
+            schema.memberEmailNotifications.eventKey,
           ],
         })
         .returning({ id: schema.memberEmailNotifications.id });
 
       if (inserted.length === 0) {
         return {
-          status: "already_sent",
+          status: "already_processed",
           messageId: null,
           failureCategory: null,
           attemptCount: 1,
@@ -213,8 +243,8 @@ export async function sendInitialMembershipApprovalEmail(
       }
       trackingId = inserted[0].id;
     } catch (err) {
-      if (isUndefinedTableError(err)) {
-        trackingTableAvailable = false;
+      if (isSchemaMissingError(err)) {
+        trackingAvailable = false;
       } else {
         throw err;
       }
@@ -235,29 +265,29 @@ export async function sendInitialMembershipApprovalEmail(
         chapterName,
       });
 
-      const sentAt = new Date();
-      if (trackingTableAvailable && trackingId !== null) {
+      const acceptedAt = new Date();
+      if (trackingAvailable && trackingId !== null) {
         await db
           .update(schema.memberEmailNotifications)
           .set({
-            status: "sent",
+            status: "accepted",
             providerMessageId: messageId,
             failureCategory: null,
-            sentAt,
-            updatedAt: sentAt,
+            sentAt: acceptedAt,
+            updatedAt: acceptedAt,
           })
           .where(eq(schema.memberEmailNotifications.id, trackingId));
       }
 
       return {
-        status: "sent",
+        status: "accepted",
         messageId,
         failureCategory: null,
         attemptCount: 1,
       };
     } catch (sendErr) {
       const failureCategory = classifyEmailFailureCategory(sendErr);
-      if (trackingTableAvailable && trackingId !== null) {
+      if (trackingAvailable && trackingId !== null) {
         await db
           .update(schema.memberEmailNotifications)
           .set({
@@ -297,10 +327,12 @@ export class ApprovalRetryError extends Error {
 }
 
 /**
- * Allows a Super Admin to retry a failed approval email notification,
- * enforcing a strict attempt limit and preventing resending once sent.
+ * Super Admin-only action to retry a failed approval email or explicitly
+ * resend an approval notification for an active approved member without
+ * changing approval status or Membership ID. Enforces cooldown and
+ * duplicate-request protection.
  */
-export async function retryMembershipApprovalEmail(params: {
+export async function resendMembershipApprovalEmail(params: {
   memberId: number;
   actorAdminId: number;
   ipAddress?: string | null;
@@ -334,14 +366,16 @@ export async function retryMembershipApprovalEmail(params: {
     !member.membershipNumber
   ) {
     throw new ApprovalRetryError(
-      "Approval notification retry is only available for active approved members.",
+      "Resending approval emails is only available for active approved members.",
       400
     );
   }
 
-  let existingRow: typeof schema.memberEmailNotifications.$inferSelect | undefined;
+  let latestRow:
+    | typeof schema.memberEmailNotifications.$inferSelect
+    | undefined;
   try {
-    const existing = await db
+    const latest = await db
       .select()
       .from(schema.memberEmailNotifications)
       .where(
@@ -353,59 +387,59 @@ export async function retryMembershipApprovalEmail(params: {
           )
         )
       )
+      .orderBy(
+        desc(schema.memberEmailNotifications.lastAttemptedAt),
+        desc(schema.memberEmailNotifications.id)
+      )
       .limit(1);
-    existingRow = existing[0];
+    latestRow = latest[0];
   } catch (err) {
-    if (isUndefinedTableError(err)) {
+    if (isSchemaMissingError(err)) {
       throw new ApprovalRetryError(
-        "Email notification tracking table is not initialized yet. Run manual migration 14_member_email_notifications.sql.",
+        "Email notification tracking migration (15_approval_notification_events.sql) has not been applied yet.",
         503
       );
     }
     throw err;
   }
 
-  if (existingRow?.status === "sent") {
-    throw new ApprovalRetryError(
-      "Approval notification email has already been sent.",
-      409
-    );
-  }
-  if (existingRow?.status === "sending") {
-    throw new ApprovalRetryError(
-      "Approval notification email is currently being sent.",
-      409
-    );
-  }
-  if (existingRow && existingRow.attemptCount >= MAX_APPROVAL_EMAIL_ATTEMPTS) {
-    throw new ApprovalRetryError(
-      `Maximum retry attempts (${MAX_APPROVAL_EMAIL_ATTEMPTS}) reached for approval notification.`,
-      429
-    );
-  }
-
   const now = new Date();
-  let trackingId: number;
-  let nextAttemptCount: number;
+  if (latestRow) {
+    const elapsedSec = Math.floor(
+      (now.getTime() - latestRow.lastAttemptedAt.getTime()) / 1000
+    );
+    if (latestRow.status === "sending" && elapsedSec < RESEND_COOLDOWN_SECONDS) {
+      throw new ApprovalRetryError(
+        "An approval email request is already in progress.",
+        409
+      );
+    }
+    if (elapsedSec < RESEND_COOLDOWN_SECONDS) {
+      const waitSec = RESEND_COOLDOWN_SECONDS - Math.max(0, elapsedSec);
+      throw new ApprovalRetryError(
+        `Please wait ${waitSec}s before resending the approval email.`,
+        429
+      );
+    }
+  }
 
-  if (existingRow) {
+  let trackingId: number;
+  let attemptCount: number;
+
+  if (latestRow && latestRow.status === "failed") {
     const claimed = await db
       .update(schema.memberEmailNotifications)
       .set({
         status: "sending",
-        attemptCount: existingRow.attemptCount + 1,
+        attemptCount: latestRow.attemptCount + 1,
         failureCategory: null,
         lastAttemptedAt: now,
         updatedAt: now,
       })
       .where(
         and(
-          eq(schema.memberEmailNotifications.id, existingRow.id),
-          eq(schema.memberEmailNotifications.status, "failed"),
-          lt(
-            schema.memberEmailNotifications.attemptCount,
-            MAX_APPROVAL_EMAIL_ATTEMPTS
-          )
+          eq(schema.memberEmailNotifications.id, latestRow.id),
+          eq(schema.memberEmailNotifications.status, "failed")
         )
       )
       .returning({
@@ -415,18 +449,21 @@ export async function retryMembershipApprovalEmail(params: {
 
     if (claimed.length === 0) {
       throw new ApprovalRetryError(
-        "Approval notification is already being processed or cannot be retried.",
+        "Approval notification is already being processed.",
         409
       );
     }
     trackingId = claimed[0].id;
-    nextAttemptCount = claimed[0].attemptCount;
+    attemptCount = claimed[0].attemptCount;
   } else {
+    const eventKey = `resend:${now.getTime()}`;
     const inserted = await db
       .insert(schema.memberEmailNotifications)
       .values({
         memberId: member.id,
         notificationType: APPROVAL_NOTIFICATION_TYPE,
+        eventKey,
+        approvalRecordId: null,
         status: "sending",
         attemptCount: 1,
         lastAttemptedAt: now,
@@ -437,6 +474,7 @@ export async function retryMembershipApprovalEmail(params: {
         target: [
           schema.memberEmailNotifications.memberId,
           schema.memberEmailNotifications.notificationType,
+          schema.memberEmailNotifications.eventKey,
         ],
       })
       .returning({
@@ -451,7 +489,7 @@ export async function retryMembershipApprovalEmail(params: {
       );
     }
     trackingId = inserted[0].id;
-    nextAttemptCount = inserted[0].attemptCount;
+    attemptCount = inserted[0].attemptCount;
   }
 
   const chapterName = await resolveMemberChapterName(
@@ -469,37 +507,37 @@ export async function retryMembershipApprovalEmail(params: {
       chapterName,
     });
 
-    const sentAt = new Date();
+    const acceptedAt = new Date();
     await db
       .update(schema.memberEmailNotifications)
       .set({
-        status: "sent",
+        status: "accepted",
         providerMessageId: messageId,
         failureCategory: null,
-        sentAt,
-        updatedAt: sentAt,
+        sentAt: acceptedAt,
+        updatedAt: acceptedAt,
       })
       .where(eq(schema.memberEmailNotifications.id, trackingId));
 
     await recordAuditLog({
       actorType: "admin",
       actorId: params.actorAdminId,
-      action: "member.approval_email_retried",
+      action: "member.approval_email_resent",
       entityType: "member",
       entityId: member.id,
       details: {
-        status: "sent",
-        attemptCount: nextAttemptCount,
+        status: "accepted",
+        attemptCount,
         providerMessageId: messageId,
       },
       ipAddress: params.ipAddress ?? null,
     });
 
     return {
-      status: "sent",
+      status: "accepted",
       messageId,
       failureCategory: null,
-      attemptCount: nextAttemptCount,
+      attemptCount,
     };
   } catch (sendErr) {
     const failureCategory = classifyEmailFailureCategory(sendErr);
@@ -515,12 +553,12 @@ export async function retryMembershipApprovalEmail(params: {
     await recordAuditLog({
       actorType: "admin",
       actorId: params.actorAdminId,
-      action: "member.approval_email_retried",
+      action: "member.approval_email_resent",
       entityType: "member",
       entityId: member.id,
       details: {
         status: "failed",
-        attemptCount: nextAttemptCount,
+        attemptCount,
         failureCategory,
       },
       ipAddress: params.ipAddress ?? null,
@@ -530,7 +568,7 @@ export async function retryMembershipApprovalEmail(params: {
       status: "failed",
       messageId: null,
       failureCategory,
-      attemptCount: nextAttemptCount,
+      attemptCount,
     };
   }
 }

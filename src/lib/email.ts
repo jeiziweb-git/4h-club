@@ -12,11 +12,19 @@ export interface BrevoConfig {
 
 export class EmailDeliveryError extends Error {
   statusCode: number;
+  providerStatus?: number;
+  providerCode?: string;
 
-  constructor(message: string, statusCode = 502) {
+  constructor(
+    message: string,
+    statusCode = 502,
+    details?: { providerStatus?: number; providerCode?: string }
+  ) {
     super(message);
     this.name = "EmailDeliveryError";
     this.statusCode = statusCode;
+    this.providerStatus = details?.providerStatus;
+    this.providerCode = details?.providerCode;
   }
 }
 
@@ -99,18 +107,25 @@ export async function sendTransactionalEmail(
 
   if (!response.ok) {
     let providerMessage = `Brevo API rejected request (HTTP ${response.status}).`;
+    let providerCode: string | undefined;
     try {
       const errorBody = (await response.json()) as {
         message?: string;
         code?: string;
       };
+      if (typeof errorBody?.code === "string" && errorBody.code.trim()) {
+        providerCode = errorBody.code.trim();
+      }
       if (errorBody?.message) {
         providerMessage = `Brevo delivery failed (${response.status}): ${errorBody.message}`;
       }
     } catch {
       // Ignore non-JSON error body
     }
-    throw new EmailDeliveryError(providerMessage, 502);
+    throw new EmailDeliveryError(providerMessage, 502, {
+      providerStatus: response.status,
+      providerCode,
+    });
   }
 
   let messageId: string | null = null;
@@ -297,9 +312,62 @@ export function classifyEmailFailureCategory(err: unknown): string {
     if (err.statusCode === 503) return "not_configured";
     if (err.statusCode === 504) return "timeout";
     if (err.message.startsWith("Network error")) return "network_error";
+
+    const lowerMsg = err.message.toLowerCase();
+    const lowerCode = (err.providerCode ?? "").toLowerCase();
+
+    if (
+      lowerMsg.includes("ip") &&
+      (lowerMsg.includes("unrecogni") ||
+        lowerMsg.includes("authoriz") ||
+        lowerMsg.includes("whitelist") ||
+        lowerMsg.includes("allow"))
+    ) {
+      return "unauthorized_ip";
+    }
+    if (err.providerStatus === 401 || lowerCode.includes("unauthorized")) {
+      return "invalid_api_key";
+    }
+    if (err.providerStatus === 429 || lowerCode.includes("rate")) {
+      return "rate_limited";
+    }
+    if (
+      lowerMsg.includes("sender") ||
+      lowerMsg.includes("domain") ||
+      lowerCode.includes("sender")
+    ) {
+      return "sender_not_authorized";
+    }
     if (err.message.startsWith("Brevo")) return "provider_rejected";
   }
   return "delivery_failed";
+}
+
+export function formatFailureCategoryLabel(
+  category: string | null | undefined
+): string {
+  switch (category) {
+    case "not_configured":
+      return "Email service not configured";
+    case "unauthorized_ip":
+      return "Provider blocked request due to authorized IP restrictions";
+    case "invalid_api_key":
+      return "Provider rejected API authentication";
+    case "sender_not_authorized":
+      return "Sender email or domain is not authorized by provider";
+    case "rate_limited":
+      return "Provider rate limit reached";
+    case "timeout":
+      return "Email provider request timed out";
+    case "network_error":
+      return "Network error reaching email provider";
+    case "provider_rejected":
+      return "Email provider rejected the request";
+    case "delivery_failed":
+      return "Email delivery failed";
+    default:
+      return category ? "Email delivery failed" : "";
+  }
 }
 
 export function buildMembershipApprovalEmail({

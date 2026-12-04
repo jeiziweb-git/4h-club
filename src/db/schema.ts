@@ -493,7 +493,9 @@ export const memberEmailNotifications = pgTable(
       .notNull()
       .references(() => members.id, { onDelete: "cascade" }),
     notificationType: text("notification_type").notNull(), // membership_approval
-    status: text("status").notNull().default("sending"), // sending | sent | failed
+    eventKey: text("event_key").notNull().default("legacy"), // approval:<recordId> | resend:<ts>
+    approvalRecordId: integer("approval_record_id"),
+    status: text("status").notNull().default("pending"), // pending | sending | accepted | failed (legacy: sent)
     providerMessageId: text("provider_message_id"),
     attemptCount: integer("attempt_count").notNull().default(1),
     failureCategory: text("failure_category"),
@@ -509,9 +511,15 @@ export const memberEmailNotifications = pgTable(
       .defaultNow(),
   },
   (table) => [
-    uniqueIndex("member_email_notifications_member_type_idx").on(
+    uniqueIndex("member_email_notifications_member_type_event_idx").on(
       table.memberId,
-      table.notificationType
+      table.notificationType,
+      table.eventKey
+    ),
+    index("member_email_notifications_member_latest_idx").on(
+      table.memberId,
+      table.notificationType,
+      table.lastAttemptedAt
     ),
     index("member_email_notifications_status_idx").on(
       table.status,
