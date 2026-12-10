@@ -272,6 +272,46 @@ export const articles = pgTable(
   ]
 );
 
+export const articleImages = pgTable(
+  "article_images",
+  {
+    id: serial("id").primaryKey(),
+    articleId: integer("article_id")
+      .notNull()
+      .references(() => articles.id, { onDelete: "cascade" }),
+    imageKey: text("image_key").notNull(),
+    caption: text("caption"),
+    altText: text("alt_text"),
+    displayOrder: integer("display_order").notNull().default(0),
+    isCover: boolean("is_cover").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("article_images_article_idx").on(table.articleId, table.displayOrder),
+    index("article_images_key_idx").on(table.imageKey),
+  ]
+);
+
+export const eventImages = pgTable(
+  "event_images",
+  {
+    id: serial("id").primaryKey(),
+    eventId: integer("event_id")
+      .notNull()
+      .references(() => events.id, { onDelete: "cascade" }),
+    imageKey: text("image_key").notNull(),
+    caption: text("caption"),
+    altText: text("alt_text"),
+    displayOrder: integer("display_order").notNull().default(0),
+    isCover: boolean("is_cover").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("event_images_event_idx").on(table.eventId, table.displayOrder),
+    index("event_images_key_idx").on(table.imageKey),
+  ]
+);
+
 export const farms = pgTable(
   "farms",
   {

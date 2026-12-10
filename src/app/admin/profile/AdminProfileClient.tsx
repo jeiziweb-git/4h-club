@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Camera,
-  CheckCircle2,
   Eye,
   EyeOff,
   KeyRound,
@@ -13,6 +12,7 @@ import {
   Trash2,
   UserCheck,
 } from "lucide-react";
+import { toast } from "@/components/ui/toast";
 import { getRoleLabel } from "@/lib/roles";
 import { UI } from "@/lib/ui";
 
@@ -57,12 +57,10 @@ export function AdminProfileClient() {
   const [emailConfirmPassword, setEmailConfirmPassword] = useState("");
   const [infoSaving, setInfoSaving] = useState(false);
   const [infoError, setInfoError] = useState("");
-  const [infoSuccess, setInfoSuccess] = useState("");
 
   // Avatar upload
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarError, setAvatarError] = useState("");
-  const [avatarSuccess, setAvatarSuccess] = useState("");
 
   // Password change
   const [currentPassword, setCurrentPassword] = useState("");
@@ -73,7 +71,6 @@ export function AdminProfileClient() {
   const [showConfirmPw, setShowConfirmPw] = useState(false);
   const [pwSaving, setPwSaving] = useState(false);
   const [pwError, setPwError] = useState("");
-  const [pwSuccess, setPwSuccess] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -116,7 +113,6 @@ export function AdminProfileClient() {
     if (!file) return;
 
     setAvatarError("");
-    setAvatarSuccess("");
     setAvatarBusy(true);
 
     try {
@@ -136,7 +132,7 @@ export function AdminProfileClient() {
           ? { ...prev, hasAvatar: true, avatarUrl: data.avatarUrl }
           : prev
       );
-      setAvatarSuccess("Profile photo updated.");
+      toast.success("Profile photo updated.");
       notifyShellProfileUpdated({ avatarUrl: data.avatarUrl });
     } catch {
       setAvatarError("Network error while uploading photo.");
@@ -147,7 +143,6 @@ export function AdminProfileClient() {
 
   async function handleRemoveAvatar() {
     setAvatarError("");
-    setAvatarSuccess("");
     setAvatarBusy(true);
     try {
       const res = await fetch("/api/admin/profile/avatar", {
@@ -161,7 +156,7 @@ export function AdminProfileClient() {
       setProfile((prev) =>
         prev ? { ...prev, hasAvatar: false, avatarUrl: null } : prev
       );
-      setAvatarSuccess("Profile photo removed.");
+      toast.success("Profile photo removed.");
       notifyShellProfileUpdated({ avatarUrl: null });
     } catch {
       setAvatarError("Network error while removing photo.");
@@ -173,7 +168,6 @@ export function AdminProfileClient() {
   async function handleSaveInfo(e: React.FormEvent) {
     e.preventDefault();
     setInfoError("");
-    setInfoSuccess("");
     setInfoSaving(true);
 
     try {
@@ -195,7 +189,7 @@ export function AdminProfileClient() {
       setName(data.profile.name);
       setEmail(data.profile.email);
       setEmailConfirmPassword("");
-      setInfoSuccess("Personal information saved.");
+      toast.success("Personal information saved.");
       notifyShellProfileUpdated({
         name: data.profile.name,
         email: data.profile.email,
@@ -211,7 +205,6 @@ export function AdminProfileClient() {
   async function handleChangePassword(e: React.FormEvent) {
     e.preventDefault();
     setPwError("");
-    setPwSuccess("");
 
     if (newPassword !== confirmNewPassword) {
       setPwError("New passwords do not match.");
@@ -237,7 +230,7 @@ export function AdminProfileClient() {
       setCurrentPassword("");
       setNewPassword("");
       setConfirmNewPassword("");
-      setPwSuccess(
+      toast.success(
         data.message || "Password updated. Redirecting to sign in again..."
       );
       window.dispatchEvent(new Event("admin-session-cleared"));
@@ -382,15 +375,6 @@ export function AdminProfileClient() {
             {avatarError}
           </div>
         )}
-        {avatarSuccess && (
-          <div
-            role="status"
-            className="mt-4 flex items-center gap-2 rounded-xl border border-[#172E23]/20 bg-[#DCEB97]/35 px-4 py-2.5 text-sm text-[#172E23]"
-          >
-            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{avatarSuccess}</span>
-          </div>
-        )}
       </section>
 
       <div className="grid gap-6 lg:grid-cols-2">
@@ -486,15 +470,6 @@ export function AdminProfileClient() {
                 className="rounded-xl border border-red-700/25 bg-red-50 px-4 py-2.5 text-sm text-red-800"
               >
                 {infoError}
-              </div>
-            )}
-            {infoSuccess && (
-              <div
-                role="status"
-                className="flex items-center gap-2 rounded-xl border border-[#172E23]/20 bg-[#DCEB97]/35 px-4 py-2.5 text-sm text-[#172E23]"
-              >
-                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{infoSuccess}</span>
               </div>
             )}
 
@@ -613,15 +588,6 @@ export function AdminProfileClient() {
                 className="rounded-xl border border-red-700/25 bg-red-50 px-4 py-2.5 text-sm text-red-800"
               >
                 {pwError}
-              </div>
-            )}
-            {pwSuccess && (
-              <div
-                role="status"
-                className="flex items-center gap-2 rounded-xl border border-[#172E23]/20 bg-[#DCEB97]/35 px-4 py-2.5 text-sm text-[#172E23]"
-              >
-                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{pwSuccess}</span>
               </div>
             )}
 

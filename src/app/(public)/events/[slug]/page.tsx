@@ -4,6 +4,8 @@ import { notFound } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { ArrowLeft, Calendar, MapPin } from "lucide-react";
 import { getDb } from "@/db";
+import { PublicPhotoGallery } from "@/components/PublicPhotoGallery";
+import { listContentImages } from "@/lib/content-images";
 import { buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
@@ -27,14 +29,18 @@ export async function generateMetadata({
         noIndex: true,
       });
     }
+    const images = await listContentImages("events", event.id);
+    const coverImage = images.find((img) => img.isCover) ?? images[0] ?? null;
+    const ogImageUrl = coverImage?.url || event.imageUrl || null;
+    const ogImageAlt = coverImage?.altText || event.title;
     const summary = event.description.trim().slice(0, 155);
     return buildPageMetadata({
       title: event.title,
       description:
         summary || "Official event of the 4-H Club Calapan City Federation.",
       path: `/events/${event.slug}`,
-      image: event.imageUrl
-        ? { url: event.imageUrl, alt: event.title }
+      image: ogImageUrl
+        ? { url: ogImageUrl, alt: ogImageAlt }
         : undefined,
     });
   } catch {
@@ -60,6 +66,19 @@ export default async function EventDetailPage({
   if (!event) {
     notFound();
   }
+
+  const images = await listContentImages("events", event.id);
+  const coverImage = images.find((img) => img.isCover) ?? images[0] ?? null;
+  const coverUrl = coverImage?.url || event.imageUrl || null;
+  const coverAlt = coverImage?.altText || event.title;
+  const galleryPhotos = images
+    .filter((img) => img.url && img.id !== coverImage?.id && img.url !== coverUrl)
+    .map((img, idx) => ({
+      id: img.id,
+      url: img.url as string,
+      alt: img.altText || `${event.title} — photo ${idx + 2}`,
+      caption: img.caption,
+    }));
 
   return (
     <div className="bg-[#F7F6F0]">
@@ -96,6 +115,21 @@ export default async function EventDetailPage({
             </span>
           </div>
 
+          {coverUrl && (
+            <figure className="mt-6">
+              <img
+                src={coverUrl}
+                alt={coverAlt}
+                className="aspect-[16/9] w-full rounded-sm border border-[#18382B]/15 object-cover"
+              />
+              {coverImage?.caption && (
+                <figcaption className="mt-2 text-xs text-[#738269]">
+                  {coverImage.caption}
+                </figcaption>
+              )}
+            </figure>
+          )}
+
           <p className="mt-6 font-serif text-lg leading-relaxed text-[#202923]">
             {event.summary}
           </p>
@@ -103,6 +137,8 @@ export default async function EventDetailPage({
           <div className="mt-6 whitespace-pre-line text-sm leading-relaxed text-[#202923]/85">
             {event.description}
           </div>
+
+          <PublicPhotoGallery photos={galleryPhotos} heading="Event Photos" />
         </article>
       </div>
     </div>

@@ -116,7 +116,6 @@ export function IdTemplateStudioClient() {
   const [savingAction, setSavingAction] = useState<"save_draft" | "apply" | null>(null);
   const [uploadingSide, setUploadingSide] = useState<CardSide | null>(null);
   const [error, setError] = useState("");
-  const [statusMessage, setStatusMessage] = useState("");
 
   const [templateName, setTemplateName] = useState("Official 4-H Membership ID");
   const [config, setConfig] = useState<IdTemplateConfig>(() => createDefaultIdTemplateConfig());
@@ -367,7 +366,6 @@ export function IdTemplateStudioClient() {
     }
 
     setError("");
-    setStatusMessage("");
     setUploadingSide(activeSide);
 
     try {
@@ -391,8 +389,6 @@ export function IdTemplateStudioClient() {
         ...prevSide,
         backgroundKey: data.key,
       }));
-      const msg = `${activeSide === "front" ? "Front" : "Back"} background uploaded to Supabase Storage. Save Draft or Apply Template to persist.`;
-      setStatusMessage(msg);
       toast.success(`${activeSide === "front" ? "Front" : "Back"} background uploaded.`);
     } catch {
       const msg = "Network error while uploading background image.";
@@ -405,7 +401,6 @@ export function IdTemplateStudioClient() {
 
   async function handleSaveOrApply(action: "save_draft" | "apply") {
     setError("");
-    setStatusMessage("");
     setSavingAction(action);
 
     try {
@@ -431,11 +426,6 @@ export function IdTemplateStudioClient() {
         setActiveRecord(data.active);
       }
       setSavedSnapshot(JSON.stringify({ name: data.draft.name, config: data.draft.config }));
-      const msg =
-        action === "apply"
-          ? "Template saved and activated. All new Digital Membership ID downloads now use this official design."
-          : "Draft saved to Supabase. Your active downloadable template was not changed.";
-      setStatusMessage(msg);
       toast.success(
         action === "apply"
           ? "Official ID template applied and activated."
@@ -583,15 +573,6 @@ export function IdTemplateStudioClient() {
           className="rounded-2xl border border-red-700/30 bg-red-50 p-4 text-sm text-red-800"
         >
           {error}
-        </div>
-      )}
-
-      {statusMessage && (
-        <div
-          role="status"
-          className="rounded-2xl border border-[#172E23]/20 bg-[#DCEB97]/35 p-4 text-sm text-[#172E23]"
-        >
-          {statusMessage}
         </div>
       )}
 
@@ -806,7 +787,7 @@ export function IdTemplateStudioClient() {
               onClick={() => {
                 setConfig(createDefaultIdTemplateConfig());
                 setSelectedElementId(null);
-                setStatusMessage("Reset layout to default starter template (unsaved).");
+                toast.info("Reset layout to default starter template (unsaved).");
               }}
               className="inline-flex items-center gap-1.5 text-xs font-medium text-[#828D6C] hover:text-[#172E23]"
             >

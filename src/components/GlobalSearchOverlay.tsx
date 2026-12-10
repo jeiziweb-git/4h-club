@@ -231,7 +231,7 @@ export function GlobalSearchOverlay({
       role="dialog"
       aria-modal="true"
       aria-label="Global website search"
-      className="no-print fixed inset-0 z-[70] flex h-[100dvh] w-full flex-col bg-[#F5F4EE] text-[#172E23] lg:z-[100] lg:h-auto lg:items-start lg:justify-center lg:bg-[#172E23]/55 lg:px-6 lg:pt-20 lg:backdrop-blur-sm"
+      className="no-print fixed inset-0 z-[70] flex h-[100dvh] w-full flex-col bg-[#F5F4EE] text-[#172E23] lg:hidden"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

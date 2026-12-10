@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, ExternalLink, Search, X } from "lucide-react";
 import { HighlightedText } from "@/components/HighlightedText";
 import { CustomSelect } from "@/components/ui/CustomSelect";
@@ -44,7 +44,18 @@ export function SearchResultsClient({
   const router = useRouter();
   const [inputQuery, setInputQuery] = useState(initialQuery);
   const [activeType, setActiveType] = useState<SearchResultType | "all">(initialType);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const data = initialData;
+
+  useEffect(() => {
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia("(min-width: 1024px)").matches &&
+      !initialQuery
+    ) {
+      inputRef.current?.focus();
+    }
+  }, [initialQuery]);
 
   function pushSearch(nextQ: string, nextType: SearchResultType | "all") {
     const params = new URLSearchParams();
@@ -76,6 +87,8 @@ export function SearchResultsClient({
             aria-hidden="true"
           />
           <input
+            id="global-search-input"
+            ref={inputRef}
             type="search"
             value={inputQuery}
             onChange={(e) => setInputQuery(e.target.value)}

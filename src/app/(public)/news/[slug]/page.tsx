@@ -4,6 +4,8 @@ import { notFound } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { ArrowLeft } from "lucide-react";
 import { getDb } from "@/db";
+import { PublicPhotoGallery } from "@/components/PublicPhotoGallery";
+import { listContentImages } from "@/lib/content-images";
 import { buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
@@ -27,6 +29,10 @@ export async function generateMetadata({
         noIndex: true,
       });
     }
+    const images = await listContentImages("articles", article.id);
+    const coverImage = images.find((img) => img.isCover) ?? images[0] ?? null;
+    const ogImageUrl = coverImage?.url || article.imageUrl || null;
+    const ogImageAlt = coverImage?.altText || article.title;
     const summary = article.excerpt.trim().slice(0, 155);
     return buildPageMetadata({
       title: article.title,
@@ -34,8 +40,8 @@ export async function generateMetadata({
         summary || "News and activities from 4-H Club Calapan City Federation.",
       path: `/news/${article.slug}`,
       type: "article",
-      image: article.imageUrl
-        ? { url: article.imageUrl, alt: article.title }
+      image: ogImageUrl
+        ? { url: ogImageUrl, alt: ogImageAlt }
         : undefined,
     });
   } catch {
@@ -62,6 +68,19 @@ export default async function ArticleDetailPage({
   if (!article) {
     notFound();
   }
+
+  const images = await listContentImages("articles", article.id);
+  const coverImage = images.find((img) => img.isCover) ?? images[0] ?? null;
+  const coverUrl = coverImage?.url || article.imageUrl || null;
+  const coverAlt = coverImage?.altText || article.title;
+  const galleryPhotos = images
+    .filter((img) => img.url && img.id !== coverImage?.id && img.url !== coverUrl)
+    .map((img, idx) => ({
+      id: img.id,
+      url: img.url as string,
+      alt: img.altText || `${article.title} — photo ${idx + 2}`,
+      caption: img.caption,
+    }));
 
   return (
     <div className="bg-[#F7F6F0]">
@@ -90,12 +109,19 @@ export default async function ArticleDetailPage({
             })}
           </p>
 
-          {article.imageUrl && (
-            <img
-              src={article.imageUrl}
-              alt={article.title}
-              className="mt-6 aspect-[16/9] w-full rounded-sm border border-[#18382B]/15 object-cover"
-            />
+          {coverUrl && (
+            <figure className="mt-6">
+              <img
+                src={coverUrl}
+                alt={coverAlt}
+                className="aspect-[16/9] w-full rounded-sm border border-[#18382B]/15 object-cover"
+              />
+              {coverImage?.caption && (
+                <figcaption className="mt-2 text-xs text-[#738269]">
+                  {coverImage.caption}
+                </figcaption>
+              )}
+            </figure>
           )}
 
           <p className="mt-6 border-l-2 border-[#BD9455] pl-4 font-serif text-lg leading-relaxed text-[#202923]">
@@ -105,6 +131,8 @@ export default async function ArticleDetailPage({
           <div className="mt-6 whitespace-pre-line text-base leading-relaxed text-[#202923]/90">
             {article.content}
           </div>
+
+          <PublicPhotoGallery photos={galleryPhotos} heading="Article Photos" />
         </article>
       </div>
     </div>

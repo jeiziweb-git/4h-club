@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, List, MapPin } from "lucide-react";
 import { CustomSelect } from "@/components/ui/CustomSelect";
+import { isEventUpcoming, sortEventsForTimeframe } from "@/lib/event-sorting";
 import { UI } from "@/lib/ui";
 
 interface PublicEvent {
@@ -12,9 +13,11 @@ interface PublicEvent {
   title: string;
   summary: string;
   eventDate: string;
+  endDate?: string | null;
   location: string;
   province: string;
   category: string;
+  imageUrl?: string | null;
 }
 
 export function EventsExplorer({ events }: { events: PublicEvent[] }) {
@@ -29,13 +32,15 @@ export function EventsExplorer({ events }: { events: PublicEvent[] }) {
   const [nowMs] = useState(() => Date.now());
 
   const filtered = useMemo(() => {
-    return events.filter((ev) => {
-      const evMs = new Date(ev.eventDate).getTime();
-      if (timeframe === "upcoming" && evMs < nowMs) return false;
-      if (timeframe === "past" && evMs >= nowMs) return false;
+    const now = new Date(nowMs);
+    const matching = events.filter((ev) => {
+      const upcoming = isEventUpcoming(ev, now);
+      if (timeframe === "upcoming" && !upcoming) return false;
+      if (timeframe === "past" && upcoming) return false;
       if (category !== "all" && ev.category !== category) return false;
       return true;
     });
+    return sortEventsForTimeframe(matching, timeframe);
   }, [events, timeframe, category, nowMs]);
 
   const calendarDays = useMemo(() => {
@@ -141,16 +146,26 @@ export function EventsExplorer({ events }: { events: PublicEvent[] }) {
                       {dt.toLocaleDateString("en-US", { day: "2-digit" })}
                     </p>
                   </div>
-                  <div className="sm:col-span-7">
-                    <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#BD9455]">
-                      {ev.category.replace("_", " ")}
-                    </span>
-                    <h2 className="mt-1 text-lg font-semibold text-[#18382B]">
-                      <Link href={`/events/${ev.slug}`} className="hover:underline">
-                        {ev.title}
-                      </Link>
-                    </h2>
-                    <p className="mt-1 text-sm text-[#202923]/75">{ev.summary}</p>
+                  <div className="sm:col-span-7 flex items-start gap-4">
+                    {ev.imageUrl && (
+                      <img
+                        src={ev.imageUrl}
+                        alt={ev.title}
+                        loading="lazy"
+                        className="hidden h-16 w-24 shrink-0 rounded-lg border border-[#18382B]/15 object-cover sm:block"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#BD9455]">
+                        {ev.category.replace("_", " ")}
+                      </span>
+                      <h2 className="mt-1 text-lg font-semibold text-[#18382B]">
+                        <Link href={`/events/${ev.slug}`} className="hover:underline">
+                          {ev.title}
+                        </Link>
+                      </h2>
+                      <p className="mt-1 text-sm text-[#202923]/75">{ev.summary}</p>
+                    </div>
                   </div>
                   <div className="flex items-center justify-between gap-4 sm:col-span-3 sm:justify-end">
                     <span className="inline-flex items-center gap-1.5 text-xs text-[#738269]">

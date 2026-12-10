@@ -7,7 +7,10 @@ import {
   isValidMediaKey,
   readMediaFile,
 } from "@/lib/media-storage";
-import { downloadPrivateStorageObject } from "@/lib/supabase-storage";
+import {
+  downloadPrivateStorageObject,
+  isSupabaseStorageConfigured,
+} from "@/lib/supabase-storage";
 import { calculateAgeFromBirthDate } from "@/lib/validation";
 
 export async function GET(
@@ -110,19 +113,62 @@ export async function GET(
         if (publishedFarmImg.length === 0) {
           return NextResponse.json({ error: "Forbidden" }, { status: 403 });
         }
+      } else if (key.startsWith("articles/")) {
+        const publishedArticleImg = await db
+          .select({ id: schema.articleImages.id })
+          .from(schema.articleImages)
+          .innerJoin(
+            schema.articles,
+            eq(schema.articleImages.articleId, schema.articles.id)
+          )
+          .where(
+            and(
+              eq(schema.articleImages.imageKey, key),
+              eq(schema.articles.isPublished, true)
+            )
+          )
+          .limit(1);
+
+        if (publishedArticleImg.length === 0) {
+          return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        }
+      } else if (key.startsWith("events/")) {
+        const publishedEventImg = await db
+          .select({ id: schema.eventImages.id })
+          .from(schema.eventImages)
+          .innerJoin(
+            schema.events,
+            eq(schema.eventImages.eventId, schema.events.id)
+          )
+          .where(
+            and(
+              eq(schema.eventImages.imageKey, key),
+              eq(schema.events.isPublished, true)
+            )
+          )
+          .limit(1);
+
+        if (publishedEventImg.length === 0) {
+          return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        }
       }
     }
 
-    if (key.startsWith("member-photos/")) {
+    if (
+      key.startsWith("member-photos/") ||
+      ((key.startsWith("articles/") || key.startsWith("events/")) &&
+        isSupabaseStorageConfigured())
+    ) {
       const stored = await downloadPrivateStorageObject(key);
       if (!stored) {
         return NextResponse.json({ error: "Not found" }, { status: 404 });
       }
+      const isMemberPrivate = key.startsWith("member-photos/");
       return new NextResponse(new Uint8Array(stored.buffer), {
         status: 200,
         headers: {
           "Content-Type": stored.mime,
-          "Cache-Control": "private, max-age=300",
+          "Cache-Control": isMemberPrivate || admin ? "private, max-age=300" : "public, max-age=3600",
           "X-Content-Type-Options": "nosniff",
         },
       });

@@ -7,7 +7,7 @@ import { getDb, schema } from "@/db";
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 const MEDIA_DIR = path.join(process.cwd(), ".data", "media");
-const SAFE_KEY_REGEX = /^(?:[mf]_[a-f0-9-]+|member-photos\/[a-f0-9-]+)\.(jpg|png|webp)$/i;
+const SAFE_KEY_REGEX = /^(?:[mf]_[a-f0-9-]+|(?:member-photos|articles\/\d+|events\/\d+)\/[a-f0-9-]+)\.(jpg|png|webp)$/i;
 
 export type DetectedImageType = {
   ext: "jpg" | "png" | "webp";
@@ -110,7 +110,7 @@ export async function deleteMediaFileIfUnreferenced(key: string | null | undefin
   if (!key || !isValidMediaKey(key)) return;
   const db = await getDb();
 
-  const [memberRefs, farmRefs] = await Promise.all([
+  const [memberRefs, farmRefs, articleRefs, eventRefs] = await Promise.all([
     db
       .select({ count: sql<number>`count(*)::int` })
       .from(schema.members)
@@ -119,10 +119,32 @@ export async function deleteMediaFileIfUnreferenced(key: string | null | undefin
       .select({ count: sql<number>`count(*)::int` })
       .from(schema.farmImages)
       .where(eq(schema.farmImages.imageKey, key)),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.articleImages)
+      .where(eq(schema.articleImages.imageKey, key)),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.eventImages)
+      .where(eq(schema.eventImages.imageKey, key)),
   ]);
 
-  const totalRefs = (memberRefs[0]?.count ?? 0) + (farmRefs[0]?.count ?? 0);
+  const totalRefs =
+    (memberRefs[0]?.count ?? 0) +
+    (farmRefs[0]?.count ?? 0) +
+    (articleRefs[0]?.count ?? 0) +
+    (eventRefs[0]?.count ?? 0);
   if (totalRefs > 0) return;
+
+  if (key.startsWith("articles/") || key.startsWith("events/")) {
+    const { deletePrivateStorageObject, isSupabaseStorageConfigured } = await import(
+      "@/lib/supabase-storage"
+    );
+    if (isSupabaseStorageConfigured()) {
+      await deletePrivateStorageObject(key);
+      return;
+    }
+  }
 
   const fullPath = path.join(MEDIA_DIR, key);
   if (fullPath.startsWith(MEDIA_DIR + path.sep) && fs.existsSync(fullPath)) {

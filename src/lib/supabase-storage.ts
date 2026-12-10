@@ -54,6 +54,14 @@ export async function uploadMemberProfilePhoto(
   return uploadImageToStorage("member-photos", file, "member_photo");
 }
 
+export async function uploadContentImage(
+  kind: "articles" | "events",
+  recordId: number,
+  file: File
+): Promise<{ key: string; mime: string; size: number; width: number; height: number }> {
+  return uploadImageToStorage(`${kind}/${recordId}`, file, "farm_gallery");
+}
+
 async function uploadImageToStorage(
   folder: string,
   file: File,

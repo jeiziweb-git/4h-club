@@ -5,6 +5,7 @@ import { Camera, History, Network, Plus, Search, Table2 } from "lucide-react";
 import { AdminModal } from "@/components/AdminModal";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { MemberAvatar } from "@/components/ui/MemberAvatar";
+import { toast } from "@/components/ui/toast";
 import { MemberPhotoModal } from "@/components/MemberPhotoModal";
 import { OrgChartViewer, type OrgChartNodeData } from "@/components/OrgChartViewer";
 import { UI } from "@/lib/ui";
@@ -82,7 +83,6 @@ export function AdminOrgChartManager({
   const [positions, setPositions] = useState<OrgPositionApiRow[]>([]);
   const [history, setHistory] = useState<HistoryRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
 
   // Modals
@@ -198,7 +198,6 @@ export function AdminOrgChartManager({
   async function handleStatusChange(nextStatus: "draft" | "provisional" | "published") {
     if (!chart) return;
     setError("");
-    setFeedback("");
     const res = await fetch("/api/admin/org-chart", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -213,7 +212,7 @@ export function AdminOrgChartManager({
       setError(d.error || "Failed to update chart status.");
       return;
     }
-    setFeedback(`Chart status updated to "${nextStatus}".`);
+    toast.success(`Chart status updated to "${nextStatus}".`);
     await loadChart();
   }
 
@@ -250,7 +249,7 @@ export function AdminOrgChartManager({
         return;
       }
       setPosModalOpen(false);
-      setFeedback(editingPos ? "Position updated." : "Position added.");
+      toast.success(editingPos ? "Position updated." : "Position added.");
       await loadChart();
     } finally {
       setSaving(false);
@@ -282,7 +281,7 @@ export function AdminOrgChartManager({
         return;
       }
       setAssignPos(null);
-      setFeedback("Officer assigned successfully.");
+      toast.success("Officer assigned successfully.");
       await loadChart();
     } finally {
       setSaving(false);
@@ -305,7 +304,7 @@ export function AdminOrgChartManager({
       setError(d.error || "Failed to remove officer.");
       return;
     }
-    setFeedback(`Marked ${node.title} vacant while preserving officer history.`);
+    toast.success(`Marked ${node.title} vacant while preserving officer history.`);
     await loadChart();
   }
 
@@ -560,15 +559,6 @@ export function AdminOrgChartManager({
           )}
         </div>
       </div>
-
-      {feedback && (
-        <div
-          role="status"
-          className="rounded-xl border border-[#172E23]/20 bg-white px-4 py-3 text-sm text-[#172E23]"
-        >
-          {feedback}
-        </div>
-      )}
 
       {error && (
         <div
@@ -919,7 +909,7 @@ export function AdminOrgChartManager({
                     : c
                 )
               );
-              setFeedback(`Profile photo updated for ${selectedCandidate.fullName}.`);
+              toast.success(`Profile photo updated for ${selectedCandidate.fullName}.`);
               await loadChart();
             }}
           />

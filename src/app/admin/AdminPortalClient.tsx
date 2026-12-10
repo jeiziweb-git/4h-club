@@ -7,8 +7,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArchiveRestore,
   CheckCircle2,
+  ChevronDown,
+  ClipboardCheck,
+  Clock,
   Eye,
   Globe,
+  ListChecks,
   Mail,
   Pencil,
   Plus,
@@ -27,7 +31,21 @@ import {
   BulkIdPrintDialog,
   type PrintableMemberItem,
 } from "@/components/admin/BulkIdPrintDialog";
+import {
+  BulkApproveMembersModal,
+} from "@/components/admin/BulkApproveMembersModal";
+import { BulkOrientationModal } from "@/components/admin/BulkOrientationModal";
+import {
+  ContentPhotosManager,
+  uploadPendingContentPhotos,
+  type PendingContentPhoto,
+} from "@/components/admin/ContentPhotosManager";
 import { BulkPublicDirectoryDialog } from "@/components/admin/BulkPublicDirectoryDialog";
+import { getBulkApprovalEligibility } from "@/lib/member-approval-bulk";
+import {
+  getBulkOrientationEligibility,
+  type BulkOrientationTargetStatus,
+} from "@/lib/member-orientation-bulk";
 import {
   DeleteMembersConfirmModal,
   type DeleteMemberTarget,
@@ -382,6 +400,59 @@ export function AdminPortalClient({
   const [bulkPrintTemplateName, setBulkPrintTemplateName] = useState("Default 4-H ID Layout");
   const [mobileExportOpen, setMobileExportOpen] = useState(false);
   const [bulkDirectoryOpen, setBulkDirectoryOpen] = useState(false);
+  const [bulkApproveOpen, setBulkApproveOpen] = useState(false);
+  const [bulkOrientationTarget, setBulkOrientationTarget] =
+    useState<BulkOrientationTargetStatus | null>(null);
+  const [desktopOrientationMenuOpen, setDesktopOrientationMenuOpen] =
+    useState(false);
+
+  const bulkOrientationSummary = useMemo(() => {
+    const selectedOnPage = members.filter((m) =>
+      selectedMemberIds.includes(m.id),
+    );
+    const candidates = selectedOnPage.map((m) => ({
+      id: m.id,
+      fullName: m.fullName,
+      approvalStatus: m.approvalStatus,
+      isRevoked: m.isRevoked,
+      isArchived: m.isArchived,
+      orientationStatus: m.orientationStatus ?? "pending",
+    }));
+    const attendedEligible = candidates.filter(
+      (c) => getBulkOrientationEligibility(c, "attended").eligible,
+    );
+    const pendingEligible = candidates.filter(
+      (c) => getBulkOrientationEligibility(c, "pending").eligible,
+    );
+    return {
+      totalSelected: selectedOnPage.length,
+      attendedEligible,
+      attendedSkippedCount: selectedOnPage.length - attendedEligible.length,
+      pendingEligible,
+      pendingSkippedCount: selectedOnPage.length - pendingEligible.length,
+    };
+  }, [members, selectedMemberIds]);
+
+  const bulkApproveSummary = useMemo(() => {
+    const selectedOnPage = members.filter((m) =>
+      selectedMemberIds.includes(m.id),
+    );
+    const eligible = selectedOnPage
+      .map((m) => ({
+        id: m.id,
+        fullName: m.fullName,
+        approvalStatus: m.approvalStatus,
+        isRevoked: m.isRevoked,
+        isArchived: m.isArchived,
+        pendingFlag: m.pendingFlag ?? null,
+      }))
+      .filter((m) => getBulkApprovalEligibility(m).eligible);
+    return {
+      totalSelected: selectedOnPage.length,
+      eligible,
+      ineligibleCount: selectedOnPage.length - eligible.length,
+    };
+  }, [members, selectedMemberIds]);
 
   const handleBulkExport = useCallback(
     async (mode: "selected" | "all_matching") => {
@@ -452,12 +523,18 @@ export function AdminPortalClient({
   const [eventSaving, setEventSaving] = useState(false);
   const [eventError, setEventError] = useState("");
   const [newEvent, setNewEvent] = useState(EMPTY_EVENT);
+  const [pendingEventPhotos, setPendingEventPhotos] = useState<
+    PendingContentPhoto[]
+  >([]);
 
   const [articleModalOpen, setArticleModalOpen] = useState(false);
   const [editingArticleId, setEditingArticleId] = useState<number | null>(null);
   const [articleSaving, setArticleSaving] = useState(false);
   const [articleError, setArticleError] = useState("");
   const [newArticle, setNewArticle] = useState(EMPTY_ARTICLE);
+  const [pendingArticlePhotos, setPendingArticlePhotos] = useState<
+    PendingContentPhoto[]
+  >([]);
 
   const [chapterModalOpen, setChapterModalOpen] = useState(false);
   const [editingChapterId, setEditingChapterId] = useState<number | null>(null);
@@ -829,7 +906,7 @@ export function AdminPortalClient({
               </div>
             </div>
 
-            {admin && canDownloadPrintableIds(admin.role) && (
+            {admin && (
               <>
                 {/* Mobile Compact Bulk Summary + Export Menu */}
                 <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#172E23]/12 bg-white px-3.5 py-2.5 md:hidden">
@@ -852,8 +929,9 @@ export function AdminPortalClient({
                     onClick={() => setMobileExportOpen(true)}
                     className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#172E23] px-3.5 text-xs font-semibold text-[#DCEB97]"
                   >
-                    <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                    <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{admin.role === "super_admin" ? "Bulk Actions" : "Export IDs"}</span>
+                    <ChevronDown className="h-3.5 w-3.5 opacity-80" aria-hidden="true" />
                   </button>
                 </div>
 
@@ -889,67 +967,131 @@ export function AdminPortalClient({
                           <X className="h-4 w-4" aria-hidden="true" />
                         </button>
                       </div>
-                      <div className="mt-4 space-y-2">
-                        {admin.role === "super_admin" && (
+                      <div className="mt-4 space-y-4">
+                        <div className="space-y-2">
+                          <p className="px-1 text-[11px] font-semibold tracking-wider text-[#738269] uppercase">
+                            Selected Members ({selectedMemberIds.length})
+                          </p>
+                          {canApproveMembers(admin.role) && (
+                            <button
+                              type="button"
+                              disabled={bulkApproveSummary.eligible.length === 0}
+                              onClick={() => {
+                                setMobileExportOpen(false);
+                                setBulkApproveOpen(true);
+                              }}
+                              className={`w-full justify-center ${UI.btnPrimary}`}
+                            >
+                              <UserCheck className="h-4 w-4" aria-hidden="true" />
+                              Approve Selected ({bulkApproveSummary.eligible.length})
+                            </button>
+                          )}
+                          {admin.role === "super_admin" && (
+                            <button
+                              type="button"
+                              disabled={selectedMemberIds.length === 0}
+                              onClick={() => {
+                                setMobileExportOpen(false);
+                                setBulkDirectoryOpen(true);
+                              }}
+                              className={`w-full justify-center ${UI.btnSecondary}`}
+                            >
+                              <Globe className="h-4 w-4" aria-hidden="true" />
+                              Manage Public Directory ({selectedMemberIds.length})
+                            </button>
+                          )}
                           <button
                             type="button"
-                            disabled={selectedMemberIds.length === 0}
+                            disabled={
+                              bulkOrientationSummary.attendedEligible.length === 0
+                            }
                             onClick={() => {
                               setMobileExportOpen(false);
-                              setBulkDirectoryOpen(true);
+                              setBulkOrientationTarget("attended");
                             }}
                             className={`w-full justify-center ${UI.btnSecondary}`}
                           >
-                            <Globe className="h-4 w-4" aria-hidden="true" />
-                            Manage Public Directory ({selectedMemberIds.length})
+                            <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
+                            Mark Orientation as Attended (
+                            {bulkOrientationSummary.attendedEligible.length})
                           </button>
-                        )}
-                        {canDeleteMembers(admin.role) && (
                           <button
                             type="button"
-                            disabled={selectedMemberIds.length === 0}
+                            disabled={
+                              bulkOrientationSummary.pendingEligible.length === 0
+                            }
                             onClick={() => {
                               setMobileExportOpen(false);
-                              setDeleteTargets(
-                                members
-                                  .filter((m) => selectedMemberIds.includes(m.id))
-                                  .map((m) => ({
-                                    id: m.id,
-                                    fullName: m.fullName,
-                                    membershipNumber: m.membershipNumber,
-                                  }))
-                              );
-                              setMemberDeleteError("");
+                              setBulkOrientationTarget("pending");
                             }}
-                            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full border border-red-700/30 bg-red-50 px-4 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:opacity-45"
+                            className={`w-full justify-center ${UI.btnSecondary}`}
                           >
-                            <Trash2 className="h-4 w-4" aria-hidden="true" />
-                            Delete Selected Members ({selectedMemberIds.length})
+                            <Clock className="h-4 w-4" aria-hidden="true" />
+                            Mark Orientation as Pending (
+                            {bulkOrientationSummary.pendingEligible.length})
                           </button>
+                          {canDownloadPrintableIds(admin.role) && (
+                            <button
+                              type="button"
+                              disabled={selectedMemberIds.length === 0}
+                              onClick={() => {
+                                setMobileExportOpen(false);
+                                void handleBulkExport("selected");
+                              }}
+                              className={`w-full justify-center ${UI.btnSecondary}`}
+                            >
+                              <Printer className="h-4 w-4" aria-hidden="true" />
+                              Download Selected IDs ({selectedMemberIds.length})
+                            </button>
+                          )}
+                          {canDeleteMembers(admin.role) && (
+                            <button
+                              type="button"
+                              disabled={selectedMemberIds.length === 0}
+                              onClick={() => {
+                                setMobileExportOpen(false);
+                                setDeleteTargets(
+                                  members
+                                    .filter((m) => selectedMemberIds.includes(m.id))
+                                    .map((m) => ({
+                                      id: m.id,
+                                      fullName: m.fullName,
+                                      membershipNumber: m.membershipNumber,
+                                    }))
+                                );
+                                setMemberDeleteError("");
+                              }}
+                              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full border border-red-700/30 bg-red-50 px-4 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:opacity-45"
+                            >
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
+                              Delete Selected Members ({selectedMemberIds.length})
+                            </button>
+                          )}
+                        </div>
+
+                        {canDownloadPrintableIds(admin.role) && (
+                          <div className="border-t border-[#172E23]/12 pt-3 space-y-2">
+                            <div className="px-1">
+                              <p className="text-[11px] font-semibold tracking-wider text-[#738269] uppercase">
+                                Filter-Based Export
+                              </p>
+                              <p className="text-[11px] text-[#738269]">
+                                Exports all approved members matching the current filter, regardless of selection.
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMobileExportOpen(false);
+                                void handleBulkExport("all_matching");
+                              }}
+                              className={`w-full justify-center ${UI.btnPrimary}`}
+                            >
+                              <Printer className="h-4 w-4" aria-hidden="true" />
+                              Download All Matching Approved IDs
+                            </button>
+                          </div>
                         )}
-                        <button
-                          type="button"
-                          disabled={selectedMemberIds.length === 0}
-                          onClick={() => {
-                            setMobileExportOpen(false);
-                            void handleBulkExport("selected");
-                          }}
-                          className={`w-full justify-center ${UI.btnSecondary}`}
-                        >
-                          <Printer className="h-4 w-4" aria-hidden="true" />
-                          Download Selected IDs ({selectedMemberIds.length})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMobileExportOpen(false);
-                            void handleBulkExport("all_matching");
-                          }}
-                          className={`w-full justify-center ${UI.btnPrimary}`}
-                        >
-                          <Printer className="h-4 w-4" aria-hidden="true" />
-                          Download All Matching Approved IDs
-                        </button>
                       </div>
                     </div>
                   </div>
@@ -975,6 +1117,17 @@ export function AdminPortalClient({
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  {canApproveMembers(admin.role) && (
+                    <button
+                      type="button"
+                      disabled={bulkApproveSummary.eligible.length === 0}
+                      onClick={() => setBulkApproveOpen(true)}
+                      className={UI.btnPrimary}
+                    >
+                      <UserCheck className="h-4 w-4" aria-hidden="true" />
+                      Approve Selected ({bulkApproveSummary.eligible.length})
+                    </button>
+                  )}
                   {admin.role === "super_admin" && (
                     <button
                       type="button"
@@ -986,6 +1139,71 @@ export function AdminPortalClient({
                       Manage Public Directory ({selectedMemberIds.length})
                     </button>
                   )}
+                  <div className="relative">
+                    <button
+                      type="button"
+                      disabled={selectedMemberIds.length === 0}
+                      aria-haspopup="menu"
+                      aria-expanded={desktopOrientationMenuOpen}
+                      onClick={() =>
+                        setDesktopOrientationMenuOpen((prev) => !prev)
+                      }
+                      className={UI.btnSecondary}
+                    >
+                      <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
+                      Orientation
+                      <ChevronDown className="h-3.5 w-3.5 opacity-75" aria-hidden="true" />
+                    </button>
+                    {desktopOrientationMenuOpen && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-20"
+                          onClick={() => setDesktopOrientationMenuOpen(false)}
+                        />
+                        <div
+                          role="menu"
+                          className="absolute right-0 z-30 mt-2 w-64 rounded-2xl border border-[#172E23]/15 bg-white p-1.5 shadow-xl"
+                        >
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={
+                              bulkOrientationSummary.attendedEligible.length === 0
+                            }
+                            onClick={() => {
+                              setDesktopOrientationMenuOpen(false);
+                              setBulkOrientationTarget("attended");
+                            }}
+                            className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#172E23] hover:bg-[#F5F4EE] disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            <ClipboardCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <span>
+                              Mark Orientation as Attended (
+                              {bulkOrientationSummary.attendedEligible.length})
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={
+                              bulkOrientationSummary.pendingEligible.length === 0
+                            }
+                            onClick={() => {
+                              setDesktopOrientationMenuOpen(false);
+                              setBulkOrientationTarget("pending");
+                            }}
+                            className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#172E23] hover:bg-[#F5F4EE] disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <span>
+                              Mark Orientation as Pending (
+                              {bulkOrientationSummary.pendingEligible.length})
+                            </span>
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
                   {canDeleteMembers(admin.role) && (
                     <button
                       type="button"
@@ -1008,69 +1226,73 @@ export function AdminPortalClient({
                       Delete Selected Members ({selectedMemberIds.length})
                     </button>
                   )}
-                  <button
-                    type="button"
-                    disabled={selectedMemberIds.length === 0}
-                    onClick={async () => {
-                      setBulkPrintOpen(true);
-                      setBulkPrintLoading(true);
-                      setBulkPrintError("");
-                      try {
-                        const res = await fetch("/api/admin/members/printable-ids", {
-                          method: "POST",
-                          headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({
-                            mode: "selected",
-                            memberIds: selectedMemberIds,
-                          }),
-                        });
-                        const rawText = await res.text();
-                        let data: {
-                          error?: string;
-                          items?: PrintableMemberItem[];
-                          templateConfig?: IdTemplateConfig;
-                          activeTemplateName?: string;
-                        } = {};
-                        try {
-                          data = JSON.parse(rawText);
-                        } catch {
-                          // Non-JSON response
-                        }
-                        if (!res.ok) {
-                          const msg =
-                            data.error ||
-                            `Request failed (HTTP ${res.status}).`;
-                          setBulkPrintError(msg);
-                          setBulkPrintItems([]);
-                          toast.error(msg);
-                          return;
-                        }
-                        setBulkPrintItems(data.items || []);
-                        setBulkPrintTemplate(data.templateConfig || null);
-                        setBulkPrintTemplateName(
-                          data.activeTemplateName || "Default 4-H ID Layout"
-                        );
-                      } catch {
-                        const msg = "Network error while preparing printable IDs.";
-                        setBulkPrintError(msg);
-                        toast.error(msg);
-                      } finally {
-                        setBulkPrintLoading(false);
-                      }
-                    }}
-                    className={UI.btnSecondary}
-                  >
-                    <Printer className="h-4 w-4" aria-hidden="true" />
-                    Download Selected IDs ({selectedMemberIds.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleBulkExport("all_matching")}
-                    className={UI.btnPrimary}
-                  >
-                    <Printer className="h-4 w-4" aria-hidden="true" />
-                    Download All Matching Approved IDs
-                  </button>
+                  {canDownloadPrintableIds(admin.role) && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={selectedMemberIds.length === 0}
+                        onClick={async () => {
+                          setBulkPrintOpen(true);
+                          setBulkPrintLoading(true);
+                          setBulkPrintError("");
+                          try {
+                            const res = await fetch("/api/admin/members/printable-ids", {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({
+                                mode: "selected",
+                                memberIds: selectedMemberIds,
+                              }),
+                            });
+                            const rawText = await res.text();
+                            let data: {
+                              error?: string;
+                              items?: PrintableMemberItem[];
+                              templateConfig?: IdTemplateConfig;
+                              activeTemplateName?: string;
+                            } = {};
+                            try {
+                              data = JSON.parse(rawText);
+                            } catch {
+                              // Non-JSON response
+                            }
+                            if (!res.ok) {
+                              const msg =
+                                data.error ||
+                                `Request failed (HTTP ${res.status}).`;
+                              setBulkPrintError(msg);
+                              setBulkPrintItems([]);
+                              toast.error(msg);
+                              return;
+                            }
+                            setBulkPrintItems(data.items || []);
+                            setBulkPrintTemplate(data.templateConfig || null);
+                            setBulkPrintTemplateName(
+                              data.activeTemplateName || "Default 4-H ID Layout"
+                            );
+                          } catch {
+                            const msg = "Network error while preparing printable IDs.";
+                            setBulkPrintError(msg);
+                            toast.error(msg);
+                          } finally {
+                            setBulkPrintLoading(false);
+                          }
+                        }}
+                        className={UI.btnSecondary}
+                      >
+                        <Printer className="h-4 w-4" aria-hidden="true" />
+                        Download Selected IDs ({selectedMemberIds.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleBulkExport("all_matching")}
+                        className={UI.btnPrimary}
+                      >
+                        <Printer className="h-4 w-4" aria-hidden="true" />
+                        Download All Matching Approved IDs
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
               </>
@@ -1363,11 +1585,23 @@ export function AdminPortalClient({
                     <MobileRecordRow
                       key={m.id}
                       checkbox={
-                        admin && canDownloadPrintableIds(admin.role) ? (
+                        admin ? (
                           <input
                             type="checkbox"
                             disabled={
-                              admin.role !== "super_admin" && !isPrintableEligible
+                              admin.role !== "super_admin" &&
+                              !isPrintableEligible &&
+                              !(
+                                m.approvalStatus === "approved" &&
+                                !m.isRevoked &&
+                                !m.isArchived
+                              ) &&
+                              !(
+                                canApproveMembers(admin.role) &&
+                                m.approvalStatus === "pending" &&
+                                !m.isRevoked &&
+                                !m.isArchived
+                              )
                             }
                             aria-label={`Select ${m.fullName}`}
                             checked={selectedMemberIds.includes(m.id)}
@@ -1428,7 +1662,7 @@ export function AdminPortalClient({
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-[#172E23]/12 bg-[#F5F4EE] text-xs uppercase text-[#828D6C]">
                   <tr>
-                    {admin && canDownloadPrintableIds(admin.role) && (
+                    {admin && (
                       <th className="w-10 px-3 py-3">
                         <input
                           type="checkbox"
@@ -1440,7 +1674,10 @@ export function AdminPortalClient({
                                 (m) =>
                                   admin.role === "super_admin" ||
                                   (m.approvalStatus === "approved" &&
-                                    Boolean(m.membershipNumber) &&
+                                    !m.isRevoked &&
+                                    !m.isArchived) ||
+                                  (canApproveMembers(admin.role) &&
+                                    m.approvalStatus === "pending" &&
                                     !m.isRevoked &&
                                     !m.isArchived)
                               )
@@ -1449,7 +1686,10 @@ export function AdminPortalClient({
                               (m) =>
                                 admin.role === "super_admin" ||
                                 (m.approvalStatus === "approved" &&
-                                  Boolean(m.membershipNumber) &&
+                                  !m.isRevoked &&
+                                  !m.isArchived) ||
+                                (canApproveMembers(admin.role) &&
+                                  m.approvalStatus === "pending" &&
                                   !m.isRevoked &&
                                   !m.isArchived)
                             )
@@ -1460,7 +1700,10 @@ export function AdminPortalClient({
                                 (m) =>
                                   admin.role === "super_admin" ||
                                   (m.approvalStatus === "approved" &&
-                                    Boolean(m.membershipNumber) &&
+                                    !m.isRevoked &&
+                                    !m.isArchived) ||
+                                  (canApproveMembers(admin.role) &&
+                                    m.approvalStatus === "pending" &&
                                     !m.isRevoked &&
                                     !m.isArchived)
                               )
@@ -1489,7 +1732,7 @@ export function AdminPortalClient({
                   {members.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={admin && canDownloadPrintableIds(admin.role) ? 6 : 5}
+                        colSpan={admin ? 6 : 5}
                         className="px-4 py-8 text-center text-[#738269]"
                       >
                         No member records found.
@@ -1764,12 +2007,24 @@ export function AdminPortalClient({
 
                       return (
                       <tr key={m.id} className="hover:bg-[#F5F4EE]/45">
-                        {admin && canDownloadPrintableIds(admin.role) && (
+                        {admin && (
                           <td className="px-3 py-3">
                             <input
                               type="checkbox"
                               disabled={
-                                admin.role !== "super_admin" && !isPrintableEligible
+                                admin.role !== "super_admin" &&
+                                !isPrintableEligible &&
+                                !(
+                                  m.approvalStatus === "approved" &&
+                                  !m.isRevoked &&
+                                  !m.isArchived
+                                ) &&
+                                !(
+                                  canApproveMembers(admin.role) &&
+                                  m.approvalStatus === "pending" &&
+                                  !m.isRevoked &&
+                                  !m.isArchived
+                                )
                               }
                               aria-label={`Select ${m.fullName}`}
                               checked={selectedMemberIds.includes(m.id)}
@@ -1959,6 +2214,43 @@ export function AdminPortalClient({
                   publicDirectorySlug: m.publicDirectorySlug ?? null,
                 }))}
               onCompleted={async () => {
+                await loadTabData();
+              }}
+            />
+
+            <BulkApproveMembersModal
+              open={bulkApproveOpen}
+              totalSelected={bulkApproveSummary.totalSelected}
+              eligibleMembers={bulkApproveSummary.eligible}
+              ineligibleCount={bulkApproveSummary.ineligibleCount}
+              onClose={() => setBulkApproveOpen(false)}
+              onCompleted={async (processedIds) => {
+                setSelectedMemberIds((prev) =>
+                  prev.filter((id) => !processedIds.includes(id)),
+                );
+                await loadTabData();
+              }}
+            />
+
+            <BulkOrientationModal
+              open={bulkOrientationTarget !== null}
+              targetStatus={bulkOrientationTarget ?? "attended"}
+              totalSelected={bulkOrientationSummary.totalSelected}
+              eligibleMembers={
+                bulkOrientationTarget === "pending"
+                  ? bulkOrientationSummary.pendingEligible
+                  : bulkOrientationSummary.attendedEligible
+              }
+              skippedCount={
+                bulkOrientationTarget === "pending"
+                  ? bulkOrientationSummary.pendingSkippedCount
+                  : bulkOrientationSummary.attendedSkippedCount
+              }
+              onClose={() => setBulkOrientationTarget(null)}
+              onCompleted={async (processedIds) => {
+                setSelectedMemberIds((prev) =>
+                  prev.filter((id) => !processedIds.includes(id)),
+                );
                 await loadTabData();
               }}
             />
@@ -4546,10 +4838,23 @@ export function AdminPortalClient({
                   setEventError(data.error || "Failed to save event.");
                   return;
                 }
+                if (!editingEventId && data.item?.id && pendingEventPhotos.length > 0) {
+                  const uploadRes = await uploadPendingContentPhotos(
+                    "events",
+                    data.item.id,
+                    pendingEventPhotos,
+                  );
+                  if (uploadRes.failedCount > 0) {
+                    toast.warning(
+                      `Event created. ${uploadRes.uploadedCount} photo(s) uploaded, ${uploadRes.failedCount} failed.`,
+                    );
+                  }
+                }
                 setStatusMsg(editingEventId ? "Event updated." : "Event created.");
                 setEventModalOpen(false);
                 setEditingEventId(null);
                 setNewEvent(EMPTY_EVENT);
+                setPendingEventPhotos([]);
                 loadTabData();
               } catch {
                 setEventError("Network error while saving event.");
@@ -4667,6 +4972,13 @@ export function AdminPortalClient({
                 Published on public website
               </label>
             </div>
+            <ContentPhotosManager
+              kind="events"
+              recordId={editingEventId}
+              pendingPhotos={pendingEventPhotos}
+              onPendingPhotosChange={setPendingEventPhotos}
+              onImagesChanged={() => void loadTabData()}
+            />
           </form>
         </AdminModal>
 
@@ -4721,10 +5033,23 @@ export function AdminPortalClient({
                   setArticleError(data.error || "Failed to save article.");
                   return;
                 }
+                if (!editingArticleId && data.item?.id && pendingArticlePhotos.length > 0) {
+                  const uploadRes = await uploadPendingContentPhotos(
+                    "articles",
+                    data.item.id,
+                    pendingArticlePhotos,
+                  );
+                  if (uploadRes.failedCount > 0) {
+                    toast.warning(
+                      `Article created. ${uploadRes.uploadedCount} photo(s) uploaded, ${uploadRes.failedCount} failed.`,
+                    );
+                  }
+                }
                 setStatusMsg(editingArticleId ? "Article updated." : "Article saved.");
                 setArticleModalOpen(false);
                 setEditingArticleId(null);
                 setNewArticle(EMPTY_ARTICLE);
+                setPendingArticlePhotos([]);
                 loadTabData();
               } catch {
                 setArticleError("Network error while saving article.");
@@ -4828,6 +5153,13 @@ export function AdminPortalClient({
                 Published
               </label>
             </div>
+            <ContentPhotosManager
+              kind="articles"
+              recordId={editingArticleId}
+              pendingPhotos={pendingArticlePhotos}
+              onPendingPhotosChange={setPendingArticlePhotos}
+              onImagesChanged={() => void loadTabData()}
+            />
           </form>
         </AdminModal>
 

@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { EventsExplorer } from "./EventsExplorer";
 import { buildPageMetadata } from "@/lib/seo";
@@ -18,7 +18,7 @@ export default async function EventsPage() {
     .select()
     .from(schema.events)
     .where(eq(schema.events.isPublished, true))
-    .orderBy(asc(schema.events.eventDate));
+    .orderBy(desc(schema.events.eventDate), desc(schema.events.id));
 
   const serialized = rows.map((e) => ({
     ...e,

@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, Loader2, ShieldAlert, UserPlus } from "lucide-react";
+import { Loader2, ShieldAlert, UserPlus } from "lucide-react";
 import { CustomSelect } from "@/components/ui/CustomSelect";
+import { toast } from "@/components/ui/toast";
 import { ADMIN_ROLES, getRoleLabel, type AdminRole } from "@/lib/roles";
 import { UI } from "@/lib/ui";
 
@@ -29,7 +30,6 @@ export function AdminAccountsClient({
   const [accounts, setAccounts] = useState<AdminAccountItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [statusMessage, setStatusMessage] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
 
   const [form, setForm] = useState({
@@ -67,7 +67,6 @@ export function AdminAccountsClient({
     e.preventDefault();
     setCreating(true);
     setError("");
-    setStatusMessage("");
     try {
       const res = await fetch("/api/admin/accounts", {
         method: "POST",
@@ -81,7 +80,7 @@ export function AdminAccountsClient({
       }
       setAccounts((prev) => [...prev, data.account]);
       setForm({ name: "", email: "", password: "", role: "staff" });
-      setStatusMessage(`Created ${data.account.name} (${getRoleLabel(data.account.role)}).`);
+      toast.success(`Created ${data.account.name} (${getRoleLabel(data.account.role)}).`);
     } catch {
       setError("Network error while creating administrator.");
     } finally {
@@ -95,7 +94,6 @@ export function AdminAccountsClient({
   ) {
     setBusyId(accountId);
     setError("");
-    setStatusMessage("");
     try {
       const res = await fetch(`/api/admin/accounts/${accountId}`, {
         method: "PATCH",
@@ -110,7 +108,7 @@ export function AdminAccountsClient({
       setAccounts((prev) =>
         prev.map((acc) => (acc.id === accountId ? data.account : acc))
       );
-      setStatusMessage(
+      toast.success(
         `Updated ${data.account.name} (${getRoleLabel(data.account.role)}).`
       );
     } catch {
@@ -141,16 +139,6 @@ export function AdminAccountsClient({
         >
           <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{error}</span>
-        </div>
-      )}
-
-      {statusMessage && (
-        <div
-          role="status"
-          className="flex items-center gap-2 rounded-2xl border border-[#172E23]/20 bg-[#DCEB97]/35 px-4 py-3 text-sm text-[#172E23]"
-        >
-          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{statusMessage}</span>
         </div>
       )}
 

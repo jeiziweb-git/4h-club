@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUpRight, ChevronDown, Menu, Search, X } from "lucide-react";
 import { BrandMark } from "./BrandMark";
@@ -26,6 +26,7 @@ export function SiteHeader({ orgName = "4-H Club Calapan City Federation" }: { o
   const shortOrgName =
     orgName === "4-H Club Calapan City Federation" ? "4-H Calapan" : orgName;
   const pathname = usePathname();
+  const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [portalContainer, setPortalContainer] = useState<HTMLElement | null>(null);
@@ -40,13 +41,52 @@ export function SiteHeader({ orgName = "4-H Club Calapan City Federation" }: { o
     setPortalContainer(document.body);
   }, []);
 
+  const focusDesktopSearchInput = useCallback(() => {
+    const input = document.getElementById(
+      "global-search-input",
+    ) as HTMLInputElement | null;
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }, []);
+
+  const handleDesktopSearch = useCallback(() => {
+    setOpenMenu(null);
+    setMobileOpen(false);
+    setSearchOpen(false);
+    if (pathname === "/search") {
+      focusDesktopSearchInput();
+    } else {
+      router.push("/search");
+    }
+  }, [focusDesktopSearchInput, pathname, router]);
+
   useEffect(() => {
+    function isEditableTarget(target: EventTarget | null): boolean {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target.isContentEditable
+      );
+    }
+
     function handleKeyDown(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        if (pathname?.startsWith("/admin") || isEditableTarget(e.target)) {
+          return;
+        }
         e.preventDefault();
-        setOpenMenu(null);
-        setMobileOpen(false);
-        setSearchOpen((prev) => !prev);
+        if (window.matchMedia("(min-width: 1024px)").matches) {
+          handleDesktopSearch();
+        } else {
+          setOpenMenu(null);
+          setMobileOpen(false);
+          setSearchOpen((prev) => !prev);
+        }
       } else if (e.key === "Escape") {
         setOpenMenu(null);
         setMobileOpen(false);
@@ -63,7 +103,7 @@ export function SiteHeader({ orgName = "4-H Club Calapan City Federation" }: { o
       window.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("mousedown", handleClickOutside);
     };
-  }, []);
+  }, [handleDesktopSearch, pathname]);
 
   // Lock background scroll while full-screen mobile sheet is open and preserve scroll position
   useEffect(() => {
@@ -294,6 +334,26 @@ export function SiteHeader({ orgName = "4-H Club Calapan City Federation" }: { o
 
         {/* Right Search, CTA & Mobile Controls */}
         <div className="flex items-center gap-2">
+          <Link
+            href="/search"
+            onClick={(e) => {
+              setOpenMenu(null);
+              setMobileOpen(false);
+              if (pathname === "/search") {
+                e.preventDefault();
+                focusDesktopSearchInput();
+              }
+            }}
+            aria-label="Search website (Ctrl+K)"
+            className="hidden h-9 items-center gap-2 rounded-full border border-[#172E23]/15 bg-[#F5F4EE]/70 px-3 text-xs font-medium text-[#172E23] transition-colors hover:bg-[#F5F4EE] lg:inline-flex"
+          >
+            <Search className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden xl:inline">Search</span>
+            <kbd className="hidden rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-[#828D6C] xl:inline">
+              Ctrl+K
+            </kbd>
+          </Link>
+
           <button
             type="button"
             onClick={() => {
@@ -301,14 +361,10 @@ export function SiteHeader({ orgName = "4-H Club Calapan City Federation" }: { o
               setMobileOpen(false);
               setSearchOpen(true);
             }}
-            aria-label="Open global search (Ctrl+K)"
-            className="inline-flex h-9 items-center gap-2 rounded-full border border-[#172E23]/15 bg-[#F5F4EE]/70 px-3 text-xs font-medium text-[#172E23] transition-colors hover:bg-[#F5F4EE]"
+            aria-label="Open global search"
+            className="inline-flex h-9 items-center gap-2 rounded-full border border-[#172E23]/15 bg-[#F5F4EE]/70 px-3 text-xs font-medium text-[#172E23] transition-colors hover:bg-[#F5F4EE] lg:hidden"
           >
             <Search className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden xl:inline">Search</span>
-            <kbd className="hidden rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-[#828D6C] xl:inline">
-              Ctrl+K
-            </kbd>
           </button>
 
           <Link
