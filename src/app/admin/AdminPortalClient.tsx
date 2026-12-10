@@ -403,8 +403,19 @@ export function AdminPortalClient({
   const [bulkApproveOpen, setBulkApproveOpen] = useState(false);
   const [bulkOrientationTarget, setBulkOrientationTarget] =
     useState<BulkOrientationTargetStatus | null>(null);
-  const [desktopOrientationMenuOpen, setDesktopOrientationMenuOpen] =
-    useState(false);
+  const [desktopBulkMenuOpen, setDesktopBulkMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!desktopBulkMenuOpen && !mobileExportOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setDesktopBulkMenuOpen(false);
+        setMobileExportOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [desktopBulkMenuOpen, mobileExportOpen]);
 
   const bulkOrientationSummary = useMemo(() => {
     const selectedOnPage = members.filter((m) =>
@@ -835,6 +846,16 @@ export function AdminPortalClient({
                       />
                     </div>
                   )}
+                  {admin && canDownloadPrintableIds(admin.role) && (
+                    <button
+                      type="button"
+                      onClick={() => void handleBulkExport("all_matching")}
+                      className={`w-full justify-center ${UI.btnSecondary}`}
+                    >
+                      <Printer className="h-4 w-4" aria-hidden="true" />
+                      Export All Matching Approved IDs
+                    </button>
+                  )}
                 </>
               }
               onCreateClick={() => {
@@ -892,6 +913,18 @@ export function AdminPortalClient({
                     className={UI.input}
                   />
                 )}
+                {admin && canDownloadPrintableIds(admin.role) && (
+                  <button
+                    type="button"
+                    onClick={() => void handleBulkExport("all_matching")}
+                    title="Download All Matching Approved IDs"
+                    aria-label="Export all matching approved IDs"
+                    className={UI.btnSecondary}
+                  >
+                    <Printer className="h-4 w-4" aria-hidden="true" />
+                    Export All
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -906,23 +939,24 @@ export function AdminPortalClient({
               </div>
             </div>
 
-            {admin && (
+            {admin && selectedMemberIds.length > 0 && (
               <>
-                {/* Mobile Compact Bulk Summary + Export Menu */}
+                {/* Mobile Compact Bulk Summary + Actions Trigger */}
                 <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#172E23]/12 bg-white px-3.5 py-2.5 md:hidden">
                   <div className="flex items-center gap-2 text-xs text-[#172E23]">
                     <span className="font-semibold">
                       {selectedMemberIds.length} selected
                     </span>
-                    {selectedMemberIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedMemberIds([])}
-                        className="text-[#828D6C] underline"
-                      >
-                        Clear
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedMemberIds([]);
+                        setMobileExportOpen(false);
+                      }}
+                      className="text-[#828D6C] underline"
+                    >
+                      Clear
+                    </button>
                   </div>
                   <button
                     type="button"
@@ -930,7 +964,7 @@ export function AdminPortalClient({
                     className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#172E23] px-3.5 text-xs font-semibold text-[#DCEB97]"
                   >
                     <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{admin.role === "super_admin" ? "Bulk Actions" : "Export IDs"}</span>
+                    <span>Bulk Actions</span>
                     <ChevronDown className="h-3.5 w-3.5 opacity-80" aria-hidden="true" />
                   </button>
                 </div>
@@ -949,9 +983,7 @@ export function AdminPortalClient({
                       <div className="flex items-center justify-between gap-3 border-b border-[#172E23]/12 pb-3">
                         <div>
                           <h2 className="text-sm font-semibold text-[#172E23]">
-                            {admin.role === "super_admin"
-                              ? "Bulk Member Actions"
-                              : "Export Printable IDs"}
+                            Bulk Actions
                           </h2>
                           <p className="text-[11px] text-[#738269]">
                             {selectedMemberIds.length} member
@@ -967,10 +999,10 @@ export function AdminPortalClient({
                           <X className="h-4 w-4" aria-hidden="true" />
                         </button>
                       </div>
-                      <div className="mt-4 space-y-4">
+                      <div className="mt-4 max-h-[65dvh] space-y-4 overflow-y-auto">
                         <div className="space-y-2">
                           <p className="px-1 text-[11px] font-semibold tracking-wider text-[#738269] uppercase">
-                            Selected Members ({selectedMemberIds.length})
+                            Membership
                           </p>
                           {canApproveMembers(admin.role) && (
                             <button
@@ -983,21 +1015,8 @@ export function AdminPortalClient({
                               className={`w-full justify-center ${UI.btnPrimary}`}
                             >
                               <UserCheck className="h-4 w-4" aria-hidden="true" />
-                              Approve Selected ({bulkApproveSummary.eligible.length})
-                            </button>
-                          )}
-                          {admin.role === "super_admin" && (
-                            <button
-                              type="button"
-                              disabled={selectedMemberIds.length === 0}
-                              onClick={() => {
-                                setMobileExportOpen(false);
-                                setBulkDirectoryOpen(true);
-                              }}
-                              className={`w-full justify-center ${UI.btnSecondary}`}
-                            >
-                              <Globe className="h-4 w-4" aria-hidden="true" />
-                              Manage Public Directory ({selectedMemberIds.length})
+                              Approve Selected Pending Members (
+                              {bulkApproveSummary.eligible.length})
                             </button>
                           )}
                           <button
@@ -1030,10 +1049,28 @@ export function AdminPortalClient({
                             Mark Orientation as Pending (
                             {bulkOrientationSummary.pendingEligible.length})
                           </button>
-                          {canDownloadPrintableIds(admin.role) && (
+                          {admin.role === "super_admin" && (
                             <button
                               type="button"
-                              disabled={selectedMemberIds.length === 0}
+                              onClick={() => {
+                                setMobileExportOpen(false);
+                                setBulkDirectoryOpen(true);
+                              }}
+                              className={`w-full justify-center ${UI.btnSecondary}`}
+                            >
+                              <Globe className="h-4 w-4" aria-hidden="true" />
+                              Manage Public Directory ({selectedMemberIds.length})
+                            </button>
+                          )}
+                        </div>
+
+                        {canDownloadPrintableIds(admin.role) && (
+                          <div className="space-y-2 border-t border-[#172E23]/12 pt-3">
+                            <p className="px-1 text-[11px] font-semibold tracking-wider text-[#738269] uppercase">
+                              Export
+                            </p>
+                            <button
+                              type="button"
                               onClick={() => {
                                 setMobileExportOpen(false);
                                 void handleBulkExport("selected");
@@ -1043,11 +1080,16 @@ export function AdminPortalClient({
                               <Printer className="h-4 w-4" aria-hidden="true" />
                               Download Selected IDs ({selectedMemberIds.length})
                             </button>
-                          )}
-                          {canDeleteMembers(admin.role) && (
+                          </div>
+                        )}
+
+                        {canDeleteMembers(admin.role) && (
+                          <div className="space-y-2 border-t border-[#172E23]/12 pt-3">
+                            <p className="px-1 text-[11px] font-semibold tracking-wider text-red-700 uppercase">
+                              Danger Zone
+                            </p>
                             <button
                               type="button"
-                              disabled={selectedMemberIds.length === 0}
                               onClick={() => {
                                 setMobileExportOpen(false);
                                 setDeleteTargets(
@@ -1061,34 +1103,10 @@ export function AdminPortalClient({
                                 );
                                 setMemberDeleteError("");
                               }}
-                              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full border border-red-700/30 bg-red-50 px-4 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:opacity-45"
+                              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full border border-red-700/30 bg-red-50 px-4 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100"
                             >
                               <Trash2 className="h-4 w-4" aria-hidden="true" />
                               Delete Selected Members ({selectedMemberIds.length})
-                            </button>
-                          )}
-                        </div>
-
-                        {canDownloadPrintableIds(admin.role) && (
-                          <div className="border-t border-[#172E23]/12 pt-3 space-y-2">
-                            <div className="px-1">
-                              <p className="text-[11px] font-semibold tracking-wider text-[#738269] uppercase">
-                                Filter-Based Export
-                              </p>
-                              <p className="text-[11px] text-[#738269]">
-                                Exports all approved members matching the current filter, regardless of selection.
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setMobileExportOpen(false);
-                                void handleBulkExport("all_matching");
-                              }}
-                              className={`w-full justify-center ${UI.btnPrimary}`}
-                            >
-                              <Printer className="h-4 w-4" aria-hidden="true" />
-                              Download All Matching Approved IDs
                             </button>
                           </div>
                         )}
@@ -1097,89 +1115,100 @@ export function AdminPortalClient({
                   </div>
                 )}
 
-                {/* Desktop Bulk Print Bar */}
-                <div className="hidden flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#172E23]/12 bg-white px-4 py-3 md:flex">
-                <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#172E23]">
-                  <span className="font-semibold">
-                    {selectedMemberIds.length} selected
-                  </span>
-                  {selectedMemberIds.length > 0 && (
+                {/* Desktop Contextual Bulk Selection Toolbar */}
+                <div className="hidden items-center justify-between gap-3 rounded-2xl border border-[#172E23]/12 bg-white px-4 py-2.5 md:flex">
+                  <div className="flex items-center gap-3 text-xs text-[#172E23]">
+                    <span className="font-semibold">
+                      {selectedMemberIds.length} member
+                      {selectedMemberIds.length === 1 ? "" : "s"} selected
+                    </span>
                     <button
                       type="button"
-                      onClick={() => setSelectedMemberIds([])}
+                      onClick={() => {
+                        setSelectedMemberIds([]);
+                        setDesktopBulkMenuOpen(false);
+                      }}
                       className="text-[#828D6C] underline hover:text-[#172E23]"
                     >
                       Clear selection
                     </button>
-                  )}
-                  <span className="text-[#828D6C]">
-                    (Only approved, active members with issued IDs can be exported)
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {canApproveMembers(admin.role) && (
-                    <button
-                      type="button"
-                      disabled={bulkApproveSummary.eligible.length === 0}
-                      onClick={() => setBulkApproveOpen(true)}
-                      className={UI.btnPrimary}
-                    >
-                      <UserCheck className="h-4 w-4" aria-hidden="true" />
-                      Approve Selected ({bulkApproveSummary.eligible.length})
-                    </button>
-                  )}
-                  {admin.role === "super_admin" && (
-                    <button
-                      type="button"
-                      disabled={selectedMemberIds.length === 0}
-                      onClick={() => setBulkDirectoryOpen(true)}
-                      className={UI.btnSecondary}
-                    >
-                      <Globe className="h-4 w-4" aria-hidden="true" />
-                      Manage Public Directory ({selectedMemberIds.length})
-                    </button>
-                  )}
+                  </div>
+
                   <div className="relative">
                     <button
                       type="button"
-                      disabled={selectedMemberIds.length === 0}
                       aria-haspopup="menu"
-                      aria-expanded={desktopOrientationMenuOpen}
-                      onClick={() =>
-                        setDesktopOrientationMenuOpen((prev) => !prev)
-                      }
-                      className={UI.btnSecondary}
+                      aria-expanded={desktopBulkMenuOpen}
+                      onClick={() => setDesktopBulkMenuOpen((prev) => !prev)}
+                      className={UI.btnPrimary}
                     >
-                      <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
-                      Orientation
-                      <ChevronDown className="h-3.5 w-3.5 opacity-75" aria-hidden="true" />
+                      <ListChecks className="h-4 w-4" aria-hidden="true" />
+                      Bulk Actions
+                      <ChevronDown className="h-3.5 w-3.5 opacity-80" aria-hidden="true" />
                     </button>
-                    {desktopOrientationMenuOpen && (
+
+                    {desktopBulkMenuOpen && (
                       <>
                         <div
                           className="fixed inset-0 z-20"
-                          onClick={() => setDesktopOrientationMenuOpen(false)}
+                          onClick={() => setDesktopBulkMenuOpen(false)}
                         />
                         <div
                           role="menu"
-                          className="absolute right-0 z-30 mt-2 w-64 rounded-2xl border border-[#172E23]/15 bg-white p-1.5 shadow-xl"
+                          aria-label="Bulk Actions"
+                          className="absolute right-0 z-30 mt-2 w-80 rounded-2xl border border-[#172E23]/15 bg-white p-2 shadow-xl"
                         >
+                          <p className="px-3 py-1 text-[10px] font-semibold tracking-wider text-[#738269] uppercase">
+                            Membership
+                          </p>
+                          {canApproveMembers(admin.role) && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={bulkApproveSummary.eligible.length === 0}
+                              title={
+                                bulkApproveSummary.eligible.length === 0
+                                  ? "No eligible pending applications selected"
+                                  : undefined
+                              }
+                              onClick={() => {
+                                setDesktopBulkMenuOpen(false);
+                                setBulkApproveOpen(true);
+                              }}
+                              className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#172E23] hover:bg-[#F5F4EE] disabled:cursor-not-allowed disabled:opacity-45"
+                            >
+                              <span className="flex items-center gap-2">
+                                <UserCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                <span>Approve Selected Pending Members</span>
+                              </span>
+                              <span className="rounded-full bg-[#F5F4EE] px-2 py-0.5 font-mono text-[11px]">
+                                {bulkApproveSummary.eligible.length}
+                              </span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             role="menuitem"
                             disabled={
                               bulkOrientationSummary.attendedEligible.length === 0
                             }
+                            title={
+                              bulkOrientationSummary.attendedEligible.length === 0
+                                ? "Requires approved active members with Pending orientation"
+                                : undefined
+                            }
                             onClick={() => {
-                              setDesktopOrientationMenuOpen(false);
+                              setDesktopBulkMenuOpen(false);
                               setBulkOrientationTarget("attended");
                             }}
-                            className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#172E23] hover:bg-[#F5F4EE] disabled:cursor-not-allowed disabled:opacity-45"
+                            className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#172E23] hover:bg-[#F5F4EE] disabled:cursor-not-allowed disabled:opacity-45"
                           >
-                            <ClipboardCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-                            <span>
-                              Mark Orientation as Attended (
-                              {bulkOrientationSummary.attendedEligible.length})
+                            <span className="flex items-center gap-2">
+                              <ClipboardCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                              <span>Mark Orientation as Attended</span>
+                            </span>
+                            <span className="rounded-full bg-[#F5F4EE] px-2 py-0.5 font-mono text-[11px]">
+                              {bulkOrientationSummary.attendedEligible.length}
                             </span>
                           </button>
                           <button
@@ -1188,113 +1217,108 @@ export function AdminPortalClient({
                             disabled={
                               bulkOrientationSummary.pendingEligible.length === 0
                             }
+                            title={
+                              bulkOrientationSummary.pendingEligible.length === 0
+                                ? "Requires approved active members with Attended orientation"
+                                : undefined
+                            }
                             onClick={() => {
-                              setDesktopOrientationMenuOpen(false);
+                              setDesktopBulkMenuOpen(false);
                               setBulkOrientationTarget("pending");
                             }}
-                            className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#172E23] hover:bg-[#F5F4EE] disabled:cursor-not-allowed disabled:opacity-45"
+                            className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#172E23] hover:bg-[#F5F4EE] disabled:cursor-not-allowed disabled:opacity-45"
                           >
-                            <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
-                            <span>
-                              Mark Orientation as Pending (
-                              {bulkOrientationSummary.pendingEligible.length})
+                            <span className="flex items-center gap-2">
+                              <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                              <span>Mark Orientation as Pending</span>
+                            </span>
+                            <span className="rounded-full bg-[#F5F4EE] px-2 py-0.5 font-mono text-[11px]">
+                              {bulkOrientationSummary.pendingEligible.length}
                             </span>
                           </button>
+                          {admin.role === "super_admin" && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setDesktopBulkMenuOpen(false);
+                                setBulkDirectoryOpen(true);
+                              }}
+                              className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#172E23] hover:bg-[#F5F4EE]"
+                            >
+                              <span className="flex items-center gap-2">
+                                <Globe className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                <span>Manage Public Directory</span>
+                              </span>
+                              <span className="rounded-full bg-[#F5F4EE] px-2 py-0.5 font-mono text-[11px]">
+                                {selectedMemberIds.length}
+                              </span>
+                            </button>
+                          )}
+
+                          {canDownloadPrintableIds(admin.role) && (
+                            <div className="my-1.5 border-t border-[#172E23]/10 pt-1.5">
+                              <p className="px-3 py-1 text-[10px] font-semibold tracking-wider text-[#738269] uppercase">
+                                Export
+                              </p>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setDesktopBulkMenuOpen(false);
+                                  void handleBulkExport("selected");
+                                }}
+                                className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#172E23] hover:bg-[#F5F4EE]"
+                              >
+                                <span className="flex items-center gap-2">
+                                  <Printer className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                  <span>Download Selected IDs</span>
+                                </span>
+                                <span className="rounded-full bg-[#F5F4EE] px-2 py-0.5 font-mono text-[11px]">
+                                  {selectedMemberIds.length}
+                                </span>
+                              </button>
+                            </div>
+                          )}
+
+                          {canDeleteMembers(admin.role) && (
+                            <div className="my-1.5 border-t border-[#172E23]/10 pt-1.5">
+                              <p className="px-3 py-1 text-[10px] font-semibold tracking-wider text-red-700 uppercase">
+                                Danger Zone
+                              </p>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setDesktopBulkMenuOpen(false);
+                                  setMemberDeleteError("");
+                                  setDeleteTargets(
+                                    members
+                                      .filter((m) => selectedMemberIds.includes(m.id))
+                                      .map((m) => ({
+                                        id: m.id,
+                                        fullName: m.fullName,
+                                        membershipNumber: m.membershipNumber,
+                                      }))
+                                  );
+                                }}
+                                className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-red-700 hover:bg-red-50"
+                              >
+                                <span className="flex items-center gap-2">
+                                  <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                  <span>Delete Selected Members</span>
+                                </span>
+                                <span className="rounded-full bg-red-50 px-2 py-0.5 font-mono text-[11px]">
+                                  {selectedMemberIds.length}
+                                </span>
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </>
                     )}
                   </div>
-                  {canDeleteMembers(admin.role) && (
-                    <button
-                      type="button"
-                      disabled={selectedMemberIds.length === 0}
-                      onClick={() => {
-                        setMemberDeleteError("");
-                        setDeleteTargets(
-                          members
-                            .filter((m) => selectedMemberIds.includes(m.id))
-                            .map((m) => ({
-                              id: m.id,
-                              fullName: m.fullName,
-                              membershipNumber: m.membershipNumber,
-                            }))
-                        );
-                      }}
-                      className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-red-700/35 bg-red-50 px-4 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-45"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      Delete Selected Members ({selectedMemberIds.length})
-                    </button>
-                  )}
-                  {canDownloadPrintableIds(admin.role) && (
-                    <>
-                      <button
-                        type="button"
-                        disabled={selectedMemberIds.length === 0}
-                        onClick={async () => {
-                          setBulkPrintOpen(true);
-                          setBulkPrintLoading(true);
-                          setBulkPrintError("");
-                          try {
-                            const res = await fetch("/api/admin/members/printable-ids", {
-                              method: "POST",
-                              headers: { "Content-Type": "application/json" },
-                              body: JSON.stringify({
-                                mode: "selected",
-                                memberIds: selectedMemberIds,
-                              }),
-                            });
-                            const rawText = await res.text();
-                            let data: {
-                              error?: string;
-                              items?: PrintableMemberItem[];
-                              templateConfig?: IdTemplateConfig;
-                              activeTemplateName?: string;
-                            } = {};
-                            try {
-                              data = JSON.parse(rawText);
-                            } catch {
-                              // Non-JSON response
-                            }
-                            if (!res.ok) {
-                              const msg =
-                                data.error ||
-                                `Request failed (HTTP ${res.status}).`;
-                              setBulkPrintError(msg);
-                              setBulkPrintItems([]);
-                              toast.error(msg);
-                              return;
-                            }
-                            setBulkPrintItems(data.items || []);
-                            setBulkPrintTemplate(data.templateConfig || null);
-                            setBulkPrintTemplateName(
-                              data.activeTemplateName || "Default 4-H ID Layout"
-                            );
-                          } catch {
-                            const msg = "Network error while preparing printable IDs.";
-                            setBulkPrintError(msg);
-                            toast.error(msg);
-                          } finally {
-                            setBulkPrintLoading(false);
-                          }
-                        }}
-                        className={UI.btnSecondary}
-                      >
-                        <Printer className="h-4 w-4" aria-hidden="true" />
-                        Download Selected IDs ({selectedMemberIds.length})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleBulkExport("all_matching")}
-                        className={UI.btnPrimary}
-                      >
-                        <Printer className="h-4 w-4" aria-hidden="true" />
-                        Download All Matching Approved IDs
-                      </button>
-                    </>
-                  )}
                 </div>
-              </div>
               </>
             )}
 
